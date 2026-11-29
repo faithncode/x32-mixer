@@ -230,12 +230,15 @@ function meterPos(lin) {
   return db > -18 ? 0.55 + ((db + 18) / 18) * 0.45 : ((db + 60) / 42) * 0.55;
 }
 
-function Meter(scope, bank, index) {
+const Meter = (scope, bank, index) => MeterFrom(scope, () => meterValues[bank][index] || 0);
+
+// A level bar fed by `read()`, which returns a linear level (1 = full scale).
+function MeterFrom(scope, read) {
   const bar = el('div', { class: 'meter-bar' });
   const peak = el('div', { class: 'meter-peak' });
   const clip = el('div', { class: 'meter-clip', title: 'Clip (click to reset)' });
   const m = el('div', { class: 'meter' }, [clip, el('div', { class: 'meter-well' }, [bar, peak])]);
-  const rec = { bar, peak, clip, bank, index, level: 0, peakLevel: 0, peakAt: 0, clipped: false };
+  const rec = { bar, peak, clip, read, level: 0, peakLevel: 0, peakAt: 0, clipped: false };
   clip.addEventListener('click', (e) => {
     e.stopPropagation();
     rec.clipped = false;
@@ -248,7 +251,7 @@ function Meter(scope, bank, index) {
 
 function frameLoop(now) {
   for (const r of meterEls) {
-    const raw = meterValues[r.bank][r.index] || 0;
+    const raw = r.read();
     const target = meterPos(raw);
     r.level = target > r.level ? target : Math.max(target, r.level - 0.02);
     if (r.level >= r.peakLevel || now - r.peakAt > 1500) {
@@ -1440,6 +1443,22 @@ function trackMixDcaMembers(scope, bus) {
   }
 }
 
+// What the loudest member is putting into this bus: its input meter turned down
+// by its send level. Muted channels and sends that are off count as silent. An
+// estimate, as the console has no meter for these app-side groups.
+function mixDcaLevel(bus, members) {
+  let loudest = 0;
+  for (const id of members) {
+    const s = srcStrip(id);
+    if (state.get(s.on) !== 1 || groupMuted(s) || state.get(X32.sendOn(s, bus)) !== 1) continue;
+    const send = state.get(X32.sendLevel(s, bus));
+    if (typeof send !== 'number') continue;
+    const gain = Math.pow(10, X32.faderToDb(send) / 20); // -∞ gives 0
+    loudest = Math.max(loudest, (meterValues[s.meter[0]][s.meter[1]] || 0) * gain);
+  }
+  return loudest;
+}
+
 function MixDcaStrip(scope, bus, d) {
   const path = `local:mixdca/${bus}/${d.id}`;
   apply(path, d.pos);
@@ -1463,7 +1482,7 @@ function MixDcaStrip(scope, bus, d) {
     el('div', { class: 'strip-tag none', text: '—' }),
     el('div', { class: 'strip-thumb empty members', text: `${d.members.length} ch` }),
     el('div', { class: 'strip-badges' }),
-    el('div', { class: 'strip-body' }, [el('div', { class: 'meter meter-none' }), Fader(scope, path)]),
+    el('div', { class: 'strip-body' }, [MeterFrom(scope, () => mixDcaLevel(bus, d.members)), Fader(scope, path)]),
     dbOut,
     mute,
     el('div', { class: 'btn-row' }, [el('button', { class: 'toggle', style: 'visibility:hidden', tabindex: -1, text: 'S' })]),

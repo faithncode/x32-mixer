@@ -15,7 +15,7 @@ It talks to the console over the network with the X32's standard OSC protocol (U
 
 **Monitor mixes**
 - Pick a bus and the faders become each input's send to it.
-- Mix groups per bus: mix DCAs and mix mute groups that affect only that mix (stored in the app). A channel can be in several of them; DCA moves add up in dB. Up to 24 mix DCAs and 6 mix mute groups per bus.
+- Mix groups per bus: mix DCAs and mix mute groups that affect only that mix (stored in the app). A channel can be in several of them; DCA moves add up in dB. Each mix DCA has a meter showing roughly what its loudest member sends into the bus. Up to 24 mix DCAs and 6 mix mute groups per bus.
 - **DCAs only** in Monitor mixes shows just that bus's mix DCAs and its master.
 - Everything you set up (mix groups, stream bus, speech/band mapping, End of service, screen choices) is saved on the computer in `settings.json` in the app's data folder, with a backup copy. It stays after restarts, updates and a changed console IP.
 
