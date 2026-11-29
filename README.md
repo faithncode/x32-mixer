@@ -8,14 +8,15 @@ It talks to the console over the network with the X32's standard OSC protocol (U
 
 **Mixing**
 - Layers: channels 1–32, aux inputs, FX returns, buses, matrix, DCA, plus a ★ Custom layer, with Mono and Main LR always visible.
-- Each strip has a fader, mute, solo, pan, meter with clip light, EQ curve preview, and Ø / low cut / gate / compressor buttons.
-- Channel panel: input source, preamp gain and +48V (it follows the console's own channel-to-preamp table and asks before turning on phantom power), trim, EQ with a draggable curve, gate, compressor, bus sends, and DCA / mute group assignment.
+- Each strip has a fader, mute, solo, meter with clip light, EQ curve preview, and Ø / low cut / gate / compressor buttons.
+- Channel panel: pan, input source, preamp gain and +48V (it follows the console's own channel-to-preamp table and asks before turning on phantom power), trim, EQ with a draggable curve, gate, compressor, bus sends, and DCA / mute group assignment.
 - Copy / paste processing (EQ, gate, compressor, input) between strips of the same type, with confirmation.
 - Mute groups, clear solo, FX rack, scenes (recall and save, always confirmed).
 
 **Monitor mixes**
 - Pick a bus and the faders become each input's send to it.
-- Mix groups per bus: mix DCAs and mix mute groups that affect only that mix (stored in the app). A channel can be in several of them; DCA moves add up in dB.
+- Mix groups per bus: mix DCAs and mix mute groups that affect only that mix (stored in the app). A channel can be in several of them; DCA moves add up in dB. Up to 24 mix DCAs and 6 mix mute groups per bus.
+- **DCAs only** in Monitor mixes shows just that bus's mix DCAs and its master.
 - Everything you set up (mix groups, stream bus, speech/band mapping, End of service, screen choices) is saved on the computer in `settings.json` in the app's data folder, with a backup copy. It stays after restarts, updates and a changed console IP.
 
 **Live stream**

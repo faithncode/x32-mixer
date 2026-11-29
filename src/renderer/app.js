@@ -357,40 +357,6 @@ function Fader(scope, path) {
   return f;
 }
 
-// Compact horizontal pan bar that fills from center.
-function PanBar(scope, path) {
-  const fill = el('div', { class: 'pan-fill' });
-  const bar = el('div', { class: 'pan', title: 'Pan · drag or mouse wheel · right-click to center' }, [fill, el('div', { class: 'pan-center' })]);
-  let value = 0.5;
-  scope.watch(path, (v) => {
-    value = typeof v === 'number' ? v : 0.5;
-    const left = Math.min(value, 0.5);
-    fill.style.left = `${left * 100}%`;
-    fill.style.width = `${Math.abs(value - 0.5) * 100}%`;
-    bar.title = `Pan ${X32.PARAMS.pan.display(value)}`;
-  });
-  bar.addEventListener('pointerdown', (e) => {
-    if (!known(path)) return;
-    const startX = e.clientX;
-    const startV = value;
-    const w = Math.max(20, bar.clientWidth);
-    beginDrag(e, bar, [path], (ev) => setParam(path, clamp01(startV + (ev.clientX - startX) / (w * 1.5))));
-  });
-  bar.addEventListener('contextmenu', (e) => {
-    if (!known(path)) return;
-    showMenu(e, 'Pan', [
-      { label: 'Center', action: () => setParam(path, 0.5) },
-      { label: 'Left', action: () => setParam(path, 0) },
-      { label: 'Right', action: () => setParam(path, 1) },
-    ]);
-  });
-  bar.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    if (known(path)) setParam(path, clamp01(value - Math.sign(e.deltaY) * 0.02));
-  }, { passive: false });
-  return bar;
-}
-
 // Rotary knob for a normalized 0..1 parameter.
 // `steps` makes the knob select one of N integer values (stored as 0..N-1).
 function Knob(scope, path, role, { label, def = 0.5, size = 46, steps = 0 } = {}) {
@@ -750,7 +716,6 @@ function Strip(scope, s, mode = {}) {
 
   const thumb = s.caps.eqBands ? EqThumb(scope, s, () => select(s.id, 'eq')) : el('div', { class: 'strip-thumb empty', text: isDca ? 'DCA' : '' });
   const badges = s.caps.dca ? el('div', { class: 'strip-badges' }) : DynBadges(scope, s);
-  const pan = s.pan && !mode.sendTo ? PanBar(scope, s.pan) : el('div', { class: 'pan pan-none' });
 
   // In a monitor mix the button is the send's on/off: lit green "ON" when the
   // channel is in the mix (an unlit "OFF" read as if the send were off).
@@ -769,7 +734,6 @@ function Strip(scope, s, mode = {}) {
     mode.sendTo ? el('div', { class: `strip-tag${mode.tag ? '' : ' none'}`, text: mode.tag || '—', title: mode.tag ? `In mix DCA ${mode.tag}` : '' }) : null,
     thumb,
     badges,
-    pan,
     el('div', { class: 'strip-body' }, [meter, Fader(scope, faderPath)]),
     dbOut,
     mute,
@@ -1373,7 +1337,7 @@ const SEND_SOURCES = () => [...X32.strips('ch'), ...X32.strips('auxin'), ...X32.
 // Mute: a send is turned off while any muted group (DCA or mute group) contains
 // it. Its previous on/off is saved and restored when no muting group remains.
 // ---------------------------------------------------------------------------
-const MIX_DCA_MAX = 8;
+const MIX_DCA_MAX = 24; // these live in the app, so the console's 8 doesn't apply
 const MIX_MUTE_MAX = 6;
 let mixData = loadJson('mixGroups', {});
 function busGroups(bus) {
@@ -1499,7 +1463,6 @@ function MixDcaStrip(scope, bus, d) {
     el('div', { class: 'strip-tag none', text: '—' }),
     el('div', { class: 'strip-thumb empty members', text: `${d.members.length} ch` }),
     el('div', { class: 'strip-badges' }),
-    el('div', { class: 'pan pan-none' }),
     el('div', { class: 'strip-body' }, [el('div', { class: 'meter meter-none' }), Fader(scope, path)]),
     dbOut,
     mute,
@@ -1651,6 +1614,7 @@ function openMixGroupEditor(bus) {
 }
 
 const fitSends = () => store.getItem('fitSends') === 'true';
+const dcaOnly = () => store.getItem('dcaOnly') === 'true';
 
 function renderBusBar() {
   busScope.dispose();
@@ -1677,6 +1641,16 @@ function renderBusBar() {
     ),
     el('div', { class: 'layer-group right' }, [
       el('button', {
+        class: dcaOnly() ? 'active' : '',
+        text: 'DCAs only',
+        title: 'Show just this bus’s mix DCAs and its master',
+        onclick: () => {
+          store.setItem('dcaOnly', String(!dcaOnly()));
+          renderBusBar();
+          renderSends();
+        },
+      }),
+      el('button', {
         class: fitSends() ? 'active' : '',
         text: 'Fit 32',
         title: 'Narrow strips so 32 channels fit on screen',
@@ -1702,12 +1676,14 @@ function renderSends() {
   const g = busGroups(currentBus);
   const dcaOf = new Map();
   for (const d of g.dcas) for (const id of d.members) dcaOf.set(id, dcaOf.has(id) ? `${dcaOf.get(id)} + ${d.name}` : d.name);
-  $('view-sends').classList.toggle('fit32', fitSends());
-  $('sendStrips').replaceChildren(
-    ...sources.map((s) => Strip(sendScope, s, { fader: X32.sendLevel(s, currentBus), on: X32.sendOn(s, currentBus), sendTo: currentBus, tag: dcaOf.get(s.id) })),
-  );
+  const only = dcaOnly();
+  $('view-sends').classList.toggle('fit32', fitSends() && !only);
+  const dcas = () => g.dcas.map((d) => MixDcaStrip(sendScope, currentBus, d));
+  const channels = () => sources.map((s) => Strip(sendScope, s, { fader: X32.sendLevel(s, currentBus), on: X32.sendOn(s, currentBus), sendTo: currentBus, tag: dcaOf.get(s.id) }));
+  const empty = () => [el('div', { class: 'empty-note', text: 'No mix DCAs on this bus yet. Click “Mix groups…” to add them.' })];
+  $('sendStrips').replaceChildren(...(only ? (g.dcas.length ? dcas() : empty()) : channels()));
   trackMixDcaMembers(sendScope, currentBus);
-  $('sendPinned').replaceChildren(...g.dcas.map((d) => MixDcaStrip(sendScope, currentBus, d)), Strip(sendScope, bus));
+  $('sendPinned').replaceChildren(...(only ? [] : dcas()), Strip(sendScope, bus));
 }
 
 // ---------------------------------------------------------------------------
@@ -3524,7 +3500,7 @@ for (const id of ['mixerStrips', 'sendStrips']) {
 
 // Mouse users can also grab a strip row anywhere that isn't a control and drag it
 // left or right. Touch already scrolls natively.
-const PAN_BLOCK = 'button, input, select, label, .fader, .pan, .knob, [role="slider"]';
+const PAN_BLOCK = 'button, input, select, label, .fader, .knob, [role="slider"]';
 const PAN_SLOP = 5; // px of movement before a press becomes a drag, so clicks still work
 for (const id of ['mixerStrips', 'sendStrips']) {
   const row = $(id);

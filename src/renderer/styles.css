@@ -115,6 +115,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .strips::-webkit-scrollbar-thumb, .detail-body::-webkit-scrollbar-thumb, .fx-grid::-webkit-scrollbar-thumb, .scene-grid::-webkit-scrollbar-thumb, .sermon-view::-webkit-scrollbar-thumb { background: #3a3f48; border-radius: 6px; border: 3px solid var(--bg); }
 .strips::-webkit-scrollbar-track, .detail-body::-webkit-scrollbar-track { background: transparent; }
 .pinned { flex: none; display: flex; gap: 2px; padding: 6px; border-left: 1px solid var(--line); background: var(--panel); }
+#sendPinned { max-width: 50%; overflow-x: auto; }
 .empty-note { color: var(--muted); padding: 30px; }
 
 /* ---------- Strip ---------- */
@@ -151,11 +152,6 @@ main { flex: 1; min-height: 0; display: flex; }
 .toggle.badge.on { background: var(--accent); color: var(--accent-ink); }
 .gr-mini { height: 3px; margin-top: 2px; background: #121418; border-radius: 2px; overflow: hidden; display: flex; justify-content: flex-end; }
 .gr-mini-bar { height: 100%; width: 0; background: var(--sel); }
-
-.pan { position: relative; height: 14px; background: #0b0c0e; border-radius: 4px; cursor: ew-resize; border: 1px solid #1c1f24; touch-action: none; }
-.pan-fill { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 3px; min-width: 2px; }
-.pan-center { position: absolute; left: 50%; top: -1px; bottom: -1px; width: 1px; background: var(--dim); }
-.pan-none { visibility: hidden; }
 
 .strip-body { flex: 1; min-height: 56px; display: flex; gap: 3px; }
 .strip-db { text-align: center; font-variant-numeric: tabular-nums; font-size: 11px; color: var(--text); background: #0b0c0e; border-radius: 3px; padding: 2px 0; }
