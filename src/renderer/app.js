@@ -360,6 +360,40 @@ function Fader(scope, path) {
   return f;
 }
 
+// Compact horizontal pan bar that fills from center.
+function PanBar(scope, path) {
+  const fill = el('div', { class: 'pan-fill' });
+  const bar = el('div', { class: 'pan', title: 'Pan · drag or mouse wheel · right-click to center' }, [fill, el('div', { class: 'pan-center' })]);
+  let value = 0.5;
+  scope.watch(path, (v) => {
+    value = typeof v === 'number' ? v : 0.5;
+    const left = Math.min(value, 0.5);
+    fill.style.left = `${left * 100}%`;
+    fill.style.width = `${Math.abs(value - 0.5) * 100}%`;
+    bar.title = `Pan ${X32.PARAMS.pan.display(value)}`;
+  });
+  bar.addEventListener('pointerdown', (e) => {
+    if (!known(path)) return;
+    const startX = e.clientX;
+    const startV = value;
+    const w = Math.max(20, bar.clientWidth);
+    beginDrag(e, bar, [path], (ev) => setParam(path, clamp01(startV + (ev.clientX - startX) / (w * 1.5))));
+  });
+  bar.addEventListener('contextmenu', (e) => {
+    if (!known(path)) return;
+    showMenu(e, 'Pan', [
+      { label: 'Center', action: () => setParam(path, 0.5) },
+      { label: 'Left', action: () => setParam(path, 0) },
+      { label: 'Right', action: () => setParam(path, 1) },
+    ]);
+  });
+  bar.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (known(path)) setParam(path, clamp01(value - Math.sign(e.deltaY) * 0.02));
+  }, { passive: false });
+  return bar;
+}
+
 // Rotary knob for a normalized 0..1 parameter.
 // `steps` makes the knob select one of N integer values (stored as 0..N-1).
 function Knob(scope, path, role, { label, def = 0.5, size = 46, steps = 0 } = {}) {
@@ -712,6 +746,9 @@ function Strip(scope, s, mode = {}) {
         ? Meter(scope, s.meter[0], s.meter[1])
         : el('div', { class: 'meter meter-none' });
 
+  const panPath = mode.sendTo ? mode.pan : s.pan;
+  const pan = panPath ? PanBar(scope, panPath) : el('div', { class: 'pan pan-none' });
+
   const dbOut = el('div', { class: 'strip-db' });
   scope.watch(faderPath, (v) => {
     dbOut.textContent = typeof v === 'number' ? X32.fmtDb(X32.faderToDb(v)) : '—';
@@ -737,6 +774,7 @@ function Strip(scope, s, mode = {}) {
     mode.sendTo ? el('div', { class: `strip-tag${mode.tag ? '' : ' none'}`, text: mode.tag || '—', title: mode.tag ? `In mix DCA ${mode.tag}` : '' }) : null,
     thumb,
     badges,
+    pan,
     el('div', { class: 'strip-body' }, [meter, Fader(scope, faderPath)]),
     dbOut,
     mute,
@@ -1482,6 +1520,7 @@ function MixDcaStrip(scope, bus, d) {
     el('div', { class: 'strip-tag none', text: '—' }),
     el('div', { class: 'strip-thumb empty members', text: `${d.members.length} ch` }),
     el('div', { class: 'strip-badges' }),
+    el('div', { class: 'pan pan-none' }),
     el('div', { class: 'strip-body' }, [MeterFrom(scope, () => mixDcaLevel(bus, d.members)), Fader(scope, path)]),
     dbOut,
     mute,
@@ -1691,14 +1730,21 @@ function renderSends() {
   sendScope = makeScope();
   const bus = X32.STRIP_BY_ID[`bus${currentBus}`];
   const sources = SEND_SOURCES();
-  load([...sources.flatMap((s) => [X32.sendLevel(s, currentBus), X32.sendOn(s, currentBus), ...X32.stripViewPaths(s)]), ...X32.stripViewPaths(bus)]);
+  const link = X32.busLinkPath(currentBus);
+  const linked = state.get(link) === 1;
+  load([link, ...sources.flatMap((s) => [X32.sendLevel(s, currentBus), X32.sendOn(s, currentBus), ...(linked ? [X32.sendPan(s, currentBus)] : []), ...X32.stripViewPaths(s)]), ...X32.stripViewPaths(bus)]);
+  // Redraw if the console says the bus is (un)linked, so pan appears or goes.
+  const scope = sendScope;
+  scope.watch(link, (v) => {
+    if (typeof v === 'number' && (v === 1) !== linked) setTimeout(() => scope === sendScope && renderSends());
+  });
   const g = busGroups(currentBus);
   const dcaOf = new Map();
   for (const d of g.dcas) for (const id of d.members) dcaOf.set(id, dcaOf.has(id) ? `${dcaOf.get(id)} + ${d.name}` : d.name);
   const only = dcaOnly();
   $('view-sends').classList.toggle('fit32', fitSends() && !only);
   const dcas = () => g.dcas.map((d) => MixDcaStrip(sendScope, currentBus, d));
-  const channels = () => sources.map((s) => Strip(sendScope, s, { fader: X32.sendLevel(s, currentBus), on: X32.sendOn(s, currentBus), sendTo: currentBus, tag: dcaOf.get(s.id) }));
+  const channels = () => sources.map((s) => Strip(sendScope, s, { fader: X32.sendLevel(s, currentBus), on: X32.sendOn(s, currentBus), sendTo: currentBus, tag: dcaOf.get(s.id), pan: linked ? X32.sendPan(s, currentBus) : null }));
   const empty = () => [el('div', { class: 'empty-note', text: 'No mix DCAs on this bus yet. Click “Mix groups…” to add them.' })];
   $('sendStrips').replaceChildren(...(only ? (g.dcas.length ? dcas() : empty()) : channels()));
   trackMixDcaMembers(sendScope, currentBus);
@@ -3519,7 +3565,7 @@ for (const id of ['mixerStrips', 'sendStrips']) {
 
 // Mouse users can also grab a strip row anywhere that isn't a control and drag it
 // left or right. Touch already scrolls natively.
-const PAN_BLOCK = 'button, input, select, label, .fader, .knob, [role="slider"]';
+const PAN_BLOCK = 'button, input, select, label, .fader, .pan, .knob, [role="slider"]';
 const PAN_SLOP = 5; // px of movement before a press becomes a drag, so clicks still work
 for (const id of ['mixerStrips', 'sendStrips']) {
   const row = $(id);

@@ -32,6 +32,10 @@ function defaults() {
       st.set(p, v);
     }
   }
+  for (let bus = 1; bus <= 15; bus += 2) {
+    st.set(X32.busLinkPath(bus), bus === 1 ? 1 : 0); // buses 1-2 are a stereo pair
+    for (const s of X32.ALL_STRIPS) if (s.caps.sends === 16) st.set(X32.sendPan(s, bus), 0.5);
+  }
   for (const p of X32.globalPaths()) st.set(p, X32.typeOf(p) === 's' ? '' : 0);
   for (let i = 0; i < 128; i++) {
     st.set(X32.headampPath(i, 'gain'), 0.35);

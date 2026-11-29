@@ -68,8 +68,14 @@
 
   // ---- Value types -------------------------------------------------------
   const INT_LEAVES = new Set(['on', 'type', 'mode', 'ratio', 'color', 'hpon', 'invert', 'det', 'env', 'auto', 'current', 'phantom', 'source', 'dca', 'mute', 'index']);
+  // Buses are linked in pairs (1-2, 3-4 …). Only a linked pair is stereo, and
+  // its send pan is stored on the odd-numbered send.
+  const oddBus = (bus) => bus - ((bus + 1) % 2);
+  const busLinkPath = (bus) => `/config/buslink/${oddBus(bus)}-${oddBus(bus) + 1}`;
+  const sendPan = (s, bus) => `${s.prefix}/mix/${pad2(oddBus(bus))}/pan`;
+
   function typeOf(path) {
-    if (path.startsWith('/-stat/solosw/') || path.startsWith('/config/mute/') || path === '/-stat/solo') return 'i';
+    if (path.startsWith('/-stat/solosw/') || path.startsWith('/config/mute/') || path.startsWith('/config/buslink/') || path === '/-stat/solo') return 'i';
     const leaf = path.slice(path.lastIndexOf('/') + 1);
     if (leaf === 'name') return 's';
     if (INT_LEAVES.has(leaf)) return 'i';
@@ -256,7 +262,7 @@
   const CURRENT_SCENE_PATH = '/-show/prepos/current';
 
   return {
-    KINDS, strip, strips, ALL_STRIPS, STRIP_BY_ID, sendLevel, sendOn,
+    KINDS, strip, strips, ALL_STRIPS, STRIP_BY_ID, sendLevel, sendOn, sendPan, busLinkPath,
     typeOf, overviewPaths, stripViewPaths, detailPaths, globalPaths, copyableSuffixes, GATE_KEYS, DYN_KEYS,
     sourceName, SOURCE_OPTIONS, haIndexPath, headampPath, headampName,
     MUTE_GROUPS, DCA_COUNT, muteGroupPath, FX_SLOTS, FX_PARAMS, fxTypePath, fxParPath, FX_TYPES,
