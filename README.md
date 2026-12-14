@@ -31,6 +31,7 @@ It talks to the console over the network with the X32's standard OSC protocol (U
 - End of service, at the top of the Live stream tab; needs only the stream bus and playback channel, not Sermon mode (one click, confirmed): fades every input's send to the stream bus down while the playback channel(s) fade up, so the closing slides roll with music on the stream.
   - Only the stream bus changes: the room, wedges, channel faders and mutes stay as they are.
   - When the fade ends, the inputs are held off by an "End of service" mute group on the stream bus, and their sends go back to their normal levels underneath it.
+  - The app reads each send back from the console and sends the mute again until it is confirmed. A send goes back to its level only once it is confirmed off.
   - Next service, unmute that group (Monitor mixes) or click **Back to live**: the inputs return at their levels and the playback fades back down. Any send moved by hand in between is left where you put it.
   - Playback channels, playback level and fade time are set in its Setup. A top-bar badge shows while the stream is on playback.
 

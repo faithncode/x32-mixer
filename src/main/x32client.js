@@ -40,6 +40,7 @@ class X32Client extends EventEmitter {
     this.gen = 0;
     this.lastPump = 0;
     this.wasLost = false;
+    this.readers = new Set(); // pending read() calls
   }
 
   connect(host, port = X32_PORT) {
@@ -102,6 +103,7 @@ class X32Client extends EventEmitter {
     this.queued.clear();
     this.inflight.clear();
     this.pending = [];
+    for (const r of this.readers) r.done();
     if (this.socket) {
       const s = this.socket;
       this.socket = null;
@@ -142,6 +144,34 @@ class X32Client extends EventEmitter {
     }
   }
 
+  /**
+   * Ask the console and wait for its answers. Unlike snapshot() these are never
+   * the app's own assumption of what a write did. Paths that don't answer in time
+   * are left out.
+   */
+  read(paths, timeoutMs = 1500) {
+    return new Promise((resolve) => {
+      const want = new Set(paths);
+      const got = new Map();
+      if (!this.socket || !want.size) return resolve([]);
+      const reader = {
+        take: (path, value) => {
+          if (!want.delete(path)) return;
+          got.set(path, value);
+          if (!want.size) reader.done();
+        },
+        done: () => {
+          clearTimeout(timer);
+          this.readers.delete(reader);
+          resolve([...got]);
+        },
+      };
+      const timer = setTimeout(reader.done, timeoutMs);
+      this.readers.add(reader);
+      this.query(want);
+    });
+  }
+
   snapshot(paths) {
     const out = [];
     for (const p of paths || this.state.keys()) if (this.state.has(p)) out.push([p, this.state.get(p)]);
@@ -175,6 +205,7 @@ class X32Client extends EventEmitter {
     this.inflight.delete(address);
     this.state.set(address, value);
     this.pending.push([address, value]);
+    for (const r of this.readers) r.take(address, value);
   }
 
   _onConnected() {

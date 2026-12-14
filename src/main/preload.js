@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('x32', {
   status: () => ipcRenderer.invoke('x32:status'),
   query: (paths) => ipcRenderer.invoke('x32:query', paths),
   snapshot: () => ipcRenderer.invoke('x32:snapshot'),
+  read: (paths) => ipcRenderer.invoke('x32:read', paths),
   set: (path, value) => ipcRenderer.send('x32:set', path, value),
   command: (address, args) => ipcRenderer.send('x32:command', address, args),
   loadSettings: () => ipcRenderer.sendSync('store:load'),

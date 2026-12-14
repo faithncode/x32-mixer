@@ -126,6 +126,43 @@ async function load(paths) {
   for (const [p, v] of snap) if (!dragging.has(p)) apply(p, v);
 }
 
+// What the console itself reports right now.
+async function readConsole(paths) {
+  const got = await window.x32.read(paths);
+  for (const [p, v] of got) if (!dragging.has(p)) apply(p, v);
+  return new Map(got);
+}
+
+// Writes are single UDP messages and the console does not acknowledge them, so
+// for the ones that matter: read back and send again until it agrees. Returns the
+// paths it never confirmed. A later call for the same path replaces the value.
+const CONFIRM_MS = 300;
+const CONFIRM_TRIES = 8;
+const unconfirmed = new Map(); // path -> wanted value
+async function ensureWrites(writes) {
+  for (const [p, v] of writes) {
+    unconfirmed.set(p, v);
+    setParam(p, v);
+  }
+  let left = writes.map(([p]) => p);
+  for (let i = 0; i < CONFIRM_TRIES && left.length; i++) {
+    await new Promise((r) => setTimeout(r, CONFIRM_MS));
+    if (connState !== 'connected') break;
+    const got = await readConsole(left);
+    left = left.filter((p) => {
+      if (!unconfirmed.has(p)) return false; // withdrawn
+      const want = unconfirmed.get(p);
+      if (got.has(p) && Math.abs(got.get(p) - want) <= SEND_TOL) {
+        unconfirmed.delete(p);
+        return false;
+      }
+      setParam(p, want);
+      return true;
+    });
+  }
+  return left;
+}
+
 window.x32.onUpdates((batch) => {
   for (const [p, v] of batch) if (!dragging.has(p)) apply(p, v);
 });
@@ -1408,23 +1445,25 @@ function reconcileMutes(bus) {
   const g = busGroups(bus);
   const muted = mutedMembers(g);
   let changed = false;
+  const writes = [];
   for (const id of muted) {
     if (id in g.savedOn) continue;
     const p = X32.sendOn(srcStrip(id), bus);
     if (!known(p)) continue;
     g.savedOn[id] = state.get(p);
-    if (state.get(p) !== 0) setParam(p, 0);
+    if (state.get(p) !== 0) writes.push([p, 0]);
     changed = true;
   }
   for (const id of Object.keys(g.savedOn)) {
     if (muted.has(id)) continue;
     const p = X32.sendOn(srcStrip(id), bus);
     if (!known(p)) continue;
-    if (state.get(p) !== g.savedOn[id]) setParam(p, g.savedOn[id]);
+    if (state.get(p) !== g.savedOn[id]) writes.push([p, g.savedOn[id]]);
     delete g.savedOn[id];
     changed = true;
   }
   if (changed) saveMix();
+  if (writes.length) ensureWrites(writes);
 }
 setInterval(() => {
   if (connState !== 'connected') return;
@@ -3153,7 +3192,11 @@ const saveOutro = () => store.setItem('outro', JSON.stringify(outro));
 const outroActive = () => outro.phase !== 'idle';
 const outroLevel = (id) => X32.sendLevel(srcStrip(id), outro.bus);
 const outroOnPath = (id) => X32.sendOn(srcStrip(id), outro.bus);
-const outroLast = new Map(); // path -> value this run last wrote (not persisted)
+// What this fade wrote to each send lately (not persisted). The console's replies
+// can arrive a moment late and show an earlier step of the fade: that is our own
+// echo, not someone moving the fader.
+const outroRecent = new Map(); // path -> [[time, value]]
+const OUTRO_ECHO_MS = 3000;
 let outroSavedAt = 0;
 // When the fade finishes, the inputs are held off by this mix mute group on the
 // stream bus and their sends go back to their normal levels underneath it, so
@@ -3162,9 +3205,11 @@ const OUTRO_GROUP_ID = 'end-of-service';
 const outroGroup = () => (outro.bus ? busGroups(outro.bus).mutes.find((m) => m.id === OUTRO_GROUP_ID) : null);
 const outroInputIds = () => Object.entries(outro.sends).filter(([, e]) => !e.play && !e.skip).map(([id]) => id);
 
-// Mute the faded inputs with the group, then put each send back to its level
-// once it is really off. Idempotent: runs every tick until everything is done.
-function outroMuteStep() {
+// Mute the faded inputs with the group, then put each send back to its level,
+// but only once the console says that send really is off.
+let outroMuting = false;
+async function outroMuteStep() {
+  if (outroMuting) return;
   const g = busGroups(outro.bus);
   let grp = outroGroup();
   if (!outro.grouped) {
@@ -3184,41 +3229,52 @@ function outroMuteStep() {
     outro.grouped = true;
     saveMix();
     saveOutro();
-    if (currentView === 'sends') rerenderCurrent();
+    if (currentView === 'sends') {
+      renderBusBar(); // the new group's button
+      rerenderCurrent();
+    }
   }
   reconcileMutes(outro.bus);
-  let pending = 0;
-  for (const id of grp.members) {
-    const e = outro.sends[id];
-    if (!e || e.restored) continue;
-    const lv = outroLevel(id);
-    const on = outroOnPath(id);
-    if (!known(lv) || !known(on) || state.get(on) !== 0) {
-      pending++;
-      continue;
-    }
-    if (Math.abs(state.get(lv) - e.saved) > 1e-6) setParam(lv, e.saved); // silent: the send is off
-    e.restored = true;
-  }
-  if (!pending) {
+  const run = outro.sends;
+  const stillMuting = () => outro.sends === run && outro.phase === 'muting';
+  outroMuting = true;
+  try {
+    const waiting = grp.members.filter((id) => run[id] && !run[id].restored);
+    // Also covers a send someone had switched back on while another group held it.
+    const on = await ensureWrites(waiting.map((id) => [outroOnPath(id), 0]));
+    if (!stillMuting()) return;
+    const off = waiting.filter((id) => !on.includes(outroOnPath(id)));
+    await ensureWrites(off.map((id) => [outroLevel(id), run[id].saved])); // silent: the send is off
+    if (!stillMuting()) return;
+    for (const id of off) run[id].restored = true;
+    const failed = waiting.length - off.length;
+    if (failed) toast(`The console didn’t confirm the mute for ${failed} input${failed === 1 ? '' : 's'}. ${failed === 1 ? 'It stays' : 'They stay'} faded down.`);
     outro.phase = 'ended';
     renderOutroPill();
     if (currentView === 'sermon') renderSermonView();
+    saveOutro();
+  } finally {
+    outroMuting = false;
   }
-  saveOutro();
 }
 
 function outroPaths(bus) {
   return OUTRO_KINDS.flatMap((k) => X32.strips(k)).flatMap((s) => [X32.sendLevel(s, bus), X32.sendOn(s, bus)]);
 }
 
+let outroStarting = false;
 async function startOutro() {
   const bus = sermon.bus;
   if (connState !== 'connected') return toast('Connect to the console first');
   if (!bus) return openSermonSetup(false);
   if (!outro.playback.length) return openOutroSetup(true);
-  if (outroActive()) return;
-  await load(outroPaths(bus));
+  if (outroActive() || outroStarting) return;
+  outroStarting = true;
+  try {
+    await readConsole(outroPaths(bus));
+  } finally {
+    outroStarting = false;
+  }
   // Speech leveling hands its channels over: their "before" level is the
   // operator's own level (without the leveling correction), and it stays off.
   const operatorLevel = {};
@@ -3250,7 +3306,7 @@ async function startOutro() {
       setParam(p, 1); // the playback send must be on to be heard
     }
   }
-  outroLast.clear();
+  outroRecent.clear();
   Object.assign(outro, { phase: 'ending', host: connHost, bus, progress: 0, sends, playOn, grouped: false, noGroup: false });
   saveOutro();
   renderOutroPill();
@@ -3263,7 +3319,8 @@ async function backToLive() {
   if (connState !== 'connected' || outro.host !== connHost) return toast('Connect to the same console first');
   outroReturning = true;
   try {
-    await load(Object.keys(outro.sends).map(outroLevel));
+    for (const id of Object.keys(outro.sends)) unconfirmed.delete(outroLevel(id)); // the fade owns them now
+    await readConsole(Object.keys(outro.sends).map(outroLevel));
   } finally {
     outroReturning = false;
   }
@@ -3291,7 +3348,7 @@ async function backToLive() {
     }
     Object.assign(e, { from: cur, to: e.saved });
   }
-  outroLast.clear();
+  outroRecent.clear();
   Object.assign(outro, { phase: 'returning', progress: 0 });
   saveOutro();
   renderOutroPill();
@@ -3306,7 +3363,7 @@ function finishOutro() {
     if (e && !e.skip && known(p) && state.get(p) === 1) setParam(p, was);
   }
   Object.assign(outro, { phase: 'idle', host: null, bus: null, progress: 0, sends: {}, playOn: {}, grouped: false, noGroup: false });
-  outroLast.clear();
+  outroRecent.clear();
   saveOutro();
   renderOutroPill();
   toast('Back to live · stream sends restored');
@@ -3328,14 +3385,16 @@ function outroTick() {
     if (e.skip || e.done) continue;
     const p = outroLevel(id);
     if (!known(p)) continue;
-    const last = outroLast.get(p);
-    if (dragging.has(p) || (last !== undefined && Math.abs(state.get(p) - last) > SEND_TOL)) {
+    const now = Date.now();
+    const recent = (outroRecent.get(p) || [[now, e.from]]).filter(([t]) => now - t < OUTRO_ECHO_MS);
+    if (dragging.has(p) || (recent.length && !recent.some(([, w]) => Math.abs(state.get(p) - w) <= SEND_TOL))) {
       e.skip = true; // moved by hand: their level wins
       continue;
     }
     const v = e.from + (e.to - e.from) * outro.progress;
     if (Math.abs(v - state.get(p)) > 1e-6) setParam(p, v);
-    outroLast.set(p, v);
+    recent.push([now, v]);
+    outroRecent.set(p, recent);
   }
   if (outro.progress >= 1) {
     if (outro.phase === 'returning') return finishOutro();

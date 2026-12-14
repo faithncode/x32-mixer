@@ -84,6 +84,7 @@ ipcMain.handle('x32:query', (_e, paths) => {
   return client.snapshot(paths);
 });
 ipcMain.handle('x32:snapshot', () => client.snapshot());
+ipcMain.handle('x32:read', (_e, paths) => client.read(paths));
 ipcMain.on('x32:set', (_e, p, value) => client.set(p, value));
 ipcMain.on('x32:command', (_e, address, args) => client.send(address, args));
 
