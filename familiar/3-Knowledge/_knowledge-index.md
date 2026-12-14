@@ -7,4 +7,4 @@
 
 | Page | Source date | Track | One-line summary | Supersedes / superseded by | Last verified | Review by |
 |------|-------------|-------|------------------|----------------------------|---------------|-----------|
-| _(none yet — ingest a source to create the first page)_ | | | | | | |
+| [how-to-work-on-this-app.md](how-to-work-on-this-app.md) | 2026-12-14 | shared | How to talk with the user, make changes, product rules, releases, new-computer setup | — | 2026-12-14 | — |

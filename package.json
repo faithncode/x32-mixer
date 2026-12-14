@@ -8,6 +8,7 @@
     "start": "electron .",
     "emulator": "node tools/x32-emulator.js",
     "test": "node --test test/*.test.js",
+    "test:e2e": "node tools/e2e/run.js",
     "dist:mac": "electron-builder --mac --publish never",
     "dist:win": "electron-builder --win --publish never"
   },

@@ -1,5 +1,5 @@
 <!-- familiar-state-schema: 1.0 -->
-<!-- revision: 1 -->
+<!-- revision: 2 -->
 <!-- last-updated: 2026-12-14 -->
 # Status Log — X32 Mixer
 
@@ -14,3 +14,6 @@ Inputs could stay audible after the fade (late replies read as a hand move, lost
 
 ## [2026-12-14] progress | familiar added as the project record
 Folder `familiar/`; open a session at the repository root or in that folder.
+
+## [2026-12-14] progress | Handover for another agent
+Added the request history, the working method, and the End of service app test (`npm run test:e2e`).
