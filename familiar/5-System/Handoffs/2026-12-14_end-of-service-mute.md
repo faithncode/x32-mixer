@@ -8,14 +8,14 @@
 **Written:** 2026-12-14
 
 ## Where I stopped
-v0.2.6 committed, pushed and tagged. The GitHub build and release files were not yet checked.
+v0.2.6 is released: the build passed, including tests on Windows, and the release has the Windows installer and both Mac files.
 
 ## Next concrete step
-Check the v0.2.6 Actions run and release files, then ask the user how End of service behaved on their console.
+Ask the user how End of service behaved on their console with v0.2.6.
 
 ## Do not redo
 - Cause analysis and fix: `ensureWrites` / `readConsole` / `outroMuteStep` in `../src/renderer/app.js`, `read()` in `../src/main/x32client.js`.
-- Emulator checks passed: normal, lost messages, slow replies, re-enabled by hand, a real hand move during the fade (left alone), unmute afterwards.
+- `npm run test:e2e` passed all six modes: normal, lost messages, slow replies, re-enabled by hand, a real hand move during the fade (left alone), unmute afterwards.
 
 ## Decided along the way
 - The mute is only on the stream bus: the "End of service" group button in Monitor mixes, or Back to live. Console channel MUTE lights do not change.
