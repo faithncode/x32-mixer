@@ -71,7 +71,8 @@ app.on('browser-window-created', (_e, w) => {
       for (const p of truth) { client.state.delete(p + '/on'); client.query([p + '/on']); }
       await pause(900);
       console.log(MODE, 'after unmute: phase', await js(`return outro.phase`), 'console says:', truth.map((p, i) => `ch${i + 1} ${client.state.get(p + '/on') ? 'ON' : 'muted'}`).join(', '));
-      expect(on().every((v) => v === 1), 'sends still muted after unmute: ' + on());
+      // In 'byhand', ch2 is also in the still-muted group "Band", so it stays muted.
+      expect(on().every((v, i) => v === (MODE === 'byhand' && i === 1 ? 0 : 1)), 'wrong sends after unmute: ' + on());
     } catch (e) { problems.push(e.message); }
     console.log(problems.length ? `FAIL ${MODE}: ${problems.join('; ')}` : `PASS ${MODE}`);
     app.exit(problems.length ? 1 : 0);
