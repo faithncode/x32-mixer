@@ -46,3 +46,15 @@ test('stream boost stops under clipping and never turns down', () => {
   assert.strictEqual(L.boostPlan({ loud: -8, peak: -5, goal: -12, fader: 0, sends: [] }).need, 0);
   assert.strictEqual(L.boostPlan({ loud: -20, peak: -2, goal: -12, fader: 0, sends: [] }).limit, 'peak');
 });
+
+test('bus status against its target', () => {
+  const st = (level, target, muted = false) => L.busStatus({ level, target, muted }).key;
+  assert.strictEqual(st(-20, -20), 'good');
+  assert.strictEqual(st(-24, -20), 'good');
+  assert.strictEqual(st(-25, -20), 'low');
+  assert.strictEqual(st(-15, -20), 'high');
+  assert.strictEqual(st(-Infinity, -20), 'silent');
+  assert.strictEqual(st(-20, -20, true), 'muted');
+  assert.strictEqual(st(-20, undefined), 'none');
+  assert.strictEqual(st(-20, null, true), 'unused');
+});

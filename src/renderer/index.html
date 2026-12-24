@@ -12,6 +12,7 @@
       <nav class="tabs" id="tabs">
         <button data-view="mixer" class="active">Mixer</button>
         <button data-view="sends">Monitor mixes</button>
+        <button data-view="buses">Bus levels</button>
         <button data-view="sermon">Live stream</button>
         <button data-view="fx">FX rack</button>
         <button data-view="levels">Levels</button>
@@ -71,6 +72,10 @@
         <div class="sermon-view" id="levelsView"></div>
       </section>
 
+      <section class="view" id="view-buses" hidden>
+        <div class="sermon-view" id="busesView"></div>
+      </section>
+
       <section class="view" id="view-scenes" hidden>
         <div class="scene-tools" id="sceneTools"></div>
         <div class="scene-grid" id="sceneGrid"></div>
@@ -88,6 +93,7 @@
     <script src="live.js"></script>
     <script src="levels.js"></script>
     <script src="boost.js"></script>
+    <script src="busboard.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

@@ -3254,7 +3254,7 @@ renderOutroPill();
 // ---------------------------------------------------------------------------
 // Views
 // ---------------------------------------------------------------------------
-const VIEWS = ['mixer', 'sends', 'sermon', 'fx', 'levels', 'scenes'];
+const VIEWS = ['mixer', 'sends', 'buses', 'sermon', 'fx', 'levels', 'scenes'];
 let currentView = 'mixer';
 
 function rerenderCurrent() {
@@ -3268,6 +3268,7 @@ function rerenderCurrent() {
   else if (currentView === 'scenes') renderScenes();
   else if (currentView === 'sermon') renderSermonView();
   else if (currentView === 'levels') renderLevels();
+  else if (currentView === 'buses') renderBoard();
 }
 
 function showView(name) {
@@ -3295,6 +3296,8 @@ function showView(name) {
   else disposeFx();
   if (name === 'levels') renderLevels();
   else levelsScope?.dispose();
+  if (name === 'buses') renderBoard();
+  else boardScope?.dispose();
   if (name === 'sermon') {
     if (sermon.bus) load(sermonPaths());
     renderSermonView();

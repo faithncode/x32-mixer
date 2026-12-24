@@ -141,6 +141,30 @@ app.on('browser-window-created', (_e, w) => {
         check(near(thr, 0.75, 0.02), `${kind} threshold follows the drag (${thr})`);
       }
 
+      // Bus levels: own targets for worship and sermon, and one clear word per bus.
+      await js(`const s=X32.STRIP_BY_ID.bus6; await loadAll([s.fader,s.on]); await new Promise(r=>setTimeout(r,400)); setParam(s.on,1); setParam(s.fader,0.75); boardCfg().mode='song'; showView('buses')`);
+      await pause(11000);
+      await click('#busesView button', 'Save levels now as worship targets');
+      const word = async (id) => {
+        const [w, conn, view] = await js(`return [boardEls.cards.get('${id}').el.dataset.st, connState, currentView]`);
+        console.log('    ', id, w, conn, view);
+        return w;
+      };
+      const t0 = await js(`return board.targets.bus6`);
+      check(typeof t0.song === 'number' && t0.speech === undefined, `worship target saved, sermon left empty (${JSON.stringify(t0)})`);
+      check(await word('bus6') === 'good', 'at target reads good');
+      await js(`setBoardTarget('bus6', board.targets.bus6.song + 12)`);
+      await pause(3000);
+      check(await word('bus6') === 'low' && /Low: /.test(await js(`return boardEls.sum.textContent`)), 'below target reads low, and is named at the top');
+      await click('#busesView .segmented button', 'Sermon');
+      check(await word('bus6') === 'none', 'sermon has its own targets');
+      await js(`boardEls.cards.get('bus6').unused.click()`);
+      check(await word('bus6') === 'unused', 'a bus can be left out of the sermon');
+      const [bf] = await ask('/bus/06/mix/fader');
+      check(near(bf, 0.75), 'watching does not move the fader');
+      await js(`boardEls.cards.get('bus6').el.querySelectorAll('.bb-step')[3].click()`);
+      check(near(await js(`return X32.faderToDb(${(await ask('/bus/06/mix/fader'))[0]})`), 1, 0.3), 'plus moves the fader 1 dB');
+
       // Speech loudness: stream fader first, nothing else touched, Undo puts it back.
       const db = (v) => js(`return X32.faderToDb(${v})`);
       await js(`Object.assign(sermon,{bus:5,channels:['ch1'],music:[],mode:'speech',on:false,speechGoal:-12}); await loadAll([...sermonPaths(),'/bus/05/mix/fader']); await new Promise(r=>setTimeout(r,400)); setParam('/ch/01/mix/on',1); setParam('/ch/01/mix/fader',0.75); setParam('/bus/05/mix/on',1); setParam('/bus/05/mix/fader',X32.dbToFader(-25)); setParam(sermonOnPath('ch1'),1); setParam(sermonSend('ch1'),0.75); showView('sermon')`);

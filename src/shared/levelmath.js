@@ -48,5 +48,18 @@
     return { need, wanted, faderAdd, sendAdds, reach: loud + got, limit: got < need - 0.5 ? 'top' : wanted > safe + 0.5 ? 'peak' : null };
   }
 
-  return { MAX_DB, PEAK_CEILING_DB, compOut, gateOut, boostPlan };
+  const SILENT_DB = -60;
+  const BUS_OK_DB = 4; // this far either side of the target still counts as good
+
+  /** One word for a bus. target: a number, null (not used in this part) or undefined (none yet). */
+  function busStatus({ level, target, muted }) {
+    if (target === null) return { key: 'unused', off: 0 };
+    if (muted) return { key: 'muted', off: 0 };
+    if (target === undefined) return { key: 'none', off: 0 };
+    if (!(level > SILENT_DB)) return { key: 'silent', off: 0 };
+    const off = level - target;
+    return { key: off < -BUS_OK_DB ? 'low' : off > BUS_OK_DB ? 'high' : 'good', off };
+  }
+
+  return { SILENT_DB, BUS_OK_DB, busStatus, MAX_DB, PEAK_CEILING_DB, compOut, gateOut, boostPlan };
 });
