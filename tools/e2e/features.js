@@ -27,7 +27,7 @@ app.on('browser-window-created', (_e, w) => {
       await pause(300); // let the app's last changes go out first
       for (const p of paths) client.state.delete(p);
       client.query(paths);
-      await pause(500);
+      for (let i = 0; i < 30 && !paths.every((p) => client.state.has(p)); i++) await pause(100);
       return paths.map((p) => client.state.get(p));
     };
     const click = (sel, text) => js(`const b=[...document.querySelectorAll(${JSON.stringify(sel)})].filter(b=>b.textContent.trim()===${JSON.stringify(text)}).at(-1); if(!b) throw new Error('no button ${text}'); b.click()`);

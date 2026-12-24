@@ -321,6 +321,8 @@ function onFrame(scope, fn) {
 // Shared drag handling for every control: left button only, pointer capture,
 // and window-level release, so a re-render in the middle of a drag can never
 // leave a value stuck ignoring the console. The value is re-read afterwards.
+// Nothing here is dragged as an object, so never show the browser's faded copy.
+window.addEventListener('dragstart', (e) => e.preventDefault());
 function beginDrag(e, target, paths, onMove) {
   if (e.button !== 0) return false;
   e.preventDefault();
@@ -330,6 +332,7 @@ function beginDrag(e, target, paths, onMove) {
     /* element may already be gone */
   }
   for (const p of paths) dragging.add(p);
+  document.body.classList.add('pulling');
   const move = (ev) => {
     if (ev.pointerId === e.pointerId) onMove(ev);
   };
@@ -337,6 +340,7 @@ function beginDrag(e, target, paths, onMove) {
   const end = (ev) => {
     if (ended || (ev && ev.pointerId !== undefined && ev.pointerId !== e.pointerId)) return;
     ended = true;
+    document.body.classList.remove('pulling');
     window.removeEventListener('pointermove', move, true);
     window.removeEventListener('pointerup', end, true);
     window.removeEventListener('pointercancel', end, true);

@@ -23,3 +23,6 @@ The channel panel fits without scrolling, the window opens no larger than the sc
 
 ## [2026-12-24] progress | FX panels, clearer Live stream, recorder, mixing tools
 Fit 32 gives every strip the same width (the pinned DCAs had been left out on purpose earlier; the user now wants them equal). Effects have named controls; slots 5-8 had been read with the list for slots 1-4 and showed wrong names, now fixed. Live stream screen rebuilt around one plain answer and three switches; the automation itself is unchanged. New: level recorder (off by default), Levels tab, presets, mix copy and save, move together, spill, live spectrum. Checked on the emulator only.
+
+## [2026-12-24] progress | Hand pointer instead of resize arrows
+The user saw a faded arrow when hovering and pulling. Taken to be the system's thin resize pointer on the dark screen; faders, knobs, pan and graphic EQ now show a hand that closes while dragging, and the browser's drag image is blocked. Not confirmed on Windows.

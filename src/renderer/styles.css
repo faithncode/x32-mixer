@@ -125,6 +125,8 @@ main { flex: 1; min-height: 0; display: flex; }
 .strips { flex: 1; display: flex; gap: 2px; padding: 6px; overflow-x: auto; overflow-y: auto; }
 .strips { cursor: grab; }
 .strips.panning, .strips.panning * { cursor: grabbing !important; }
+/* A hand, not the system's thin resize arrows: those are hard to see on dark. */
+body.pulling, body.pulling * { cursor: grabbing !important; }
 /* Always-visible scrollbars so it's obvious there are more strips (mouse users). */
 .strips::-webkit-scrollbar, .detail-body::-webkit-scrollbar, .fx-panel::-webkit-scrollbar, .scene-grid::-webkit-scrollbar, .sermon-view::-webkit-scrollbar { width: 12px; height: 12px; }
 .strips::-webkit-scrollbar-thumb, .detail-body::-webkit-scrollbar-thumb, .fx-panel::-webkit-scrollbar-thumb, .scene-grid::-webkit-scrollbar-thumb, .sermon-view::-webkit-scrollbar-thumb { background: #3a3f48; border-radius: 6px; border: 3px solid var(--bg); }
@@ -168,7 +170,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .gr-mini { height: 3px; margin-top: 2px; background: #121418; border-radius: 2px; overflow: hidden; display: flex; justify-content: flex-end; }
 .gr-mini-bar { height: 100%; width: 0; background: var(--sel); }
 
-.pan { position: relative; height: 14px; background: #0b0c0e; border-radius: 4px; cursor: ew-resize; border: 1px solid #1c1f24; touch-action: none; }
+.pan { position: relative; height: 14px; background: #0b0c0e; border-radius: 4px; cursor: grab; border: 1px solid #1c1f24; touch-action: none; }
 .pan-fill { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 3px; min-width: 2px; }
 .pan-center { position: absolute; left: 50%; top: -1px; bottom: -1px; width: 1px; background: var(--dim); }
 .pan-none { visibility: hidden; }
@@ -336,7 +338,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .meter-none { visibility: hidden; }
 
 /* ---------- Fader ---------- */
-.fader { --v: 0; position: relative; flex: 1; display: flex; cursor: ns-resize; touch-action: none; border-radius: 4px; min-width: 0; }
+.fader { --v: 0; position: relative; flex: 1; display: flex; cursor: grab; touch-action: none; border-radius: 4px; min-width: 0; }
 .fader-scale { position: relative; width: 18px; font-size: 8.5px; color: var(--dim); margin: 10px 0; font-variant-numeric: tabular-nums; }
 .fader-scale span { position: absolute; right: 1px; bottom: calc(var(--y) * 100%); transform: translateY(50%); }
 .fader-scale span.zero { color: var(--text); font-weight: 700; }
@@ -361,7 +363,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .knob {
   --v: 0; --size: 46px;
   position: relative; width: var(--size); height: var(--size); border-radius: 50%;
-  cursor: ns-resize; touch-action: none;
+  cursor: grab; touch-action: none;
 }
 .knob-arc {
   position: absolute; inset: 0; border-radius: 50%;
@@ -600,7 +602,7 @@ body.offline .strips, body.offline .pinned, body.offline .detail-body, body.offl
 
 .geq-head { display: flex; align-items: center; justify-content: space-between; }
 .geq { display: flex; gap: 1px; height: clamp(170px, 38vh, 300px); touch-action: none; background: #0b0d10; border-radius: 6px; padding: 6px 4px; }
-.geq-band { --v: 0.5; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: ns-resize; }
+.geq-band { --v: 0.5; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: grab; }
 .geq-db { font-size: 9px; color: var(--dim); font-variant-numeric: tabular-nums; height: 12px; }
 .geq-band.moved .geq-db { color: var(--fx); }
 .geq-label { font-size: 9px; color: #9aa3b5; }
