@@ -67,7 +67,7 @@
   }
 
   // ---- Value types -------------------------------------------------------
-  const INT_LEAVES = new Set(['on', 'type', 'mode', 'ratio', 'color', 'hpon', 'invert', 'det', 'env', 'auto', 'current', 'phantom', 'source', 'dca', 'mute', 'index']);
+  const INT_LEAVES = new Set(['on', 'type', 'mode', 'ratio', 'color', 'hpon', 'invert', 'det', 'env', 'auto', 'current', 'phantom', 'source', 'dca', 'mute', 'index', 'sel', 'rtasource']);
   // Buses are linked in pairs (1-2, 3-4 …). Only a linked pair is stereo, and
   // its send pan is stored on the odd-numbered send.
   const oddBus = (bus) => bus - ((bus + 1) % 2);
@@ -75,7 +75,7 @@
   const sendPan = (s, bus) => `${s.prefix}/mix/${pad2(oddBus(bus))}/pan`;
 
   function typeOf(path) {
-    if (path.startsWith('/-stat/solosw/') || path.startsWith('/config/mute/') || path.startsWith('/config/buslink/') || path === '/-stat/solo') return 'i';
+    if (path.startsWith('/-stat/solosw/') || path.startsWith('/config/mute/') || path.startsWith('/config/buslink/') || path === '/-stat/solo' || /^\/fx\/\d\/source\//.test(path)) return 'i';
     const leaf = path.slice(path.lastIndexOf('/') + 1);
     if (leaf === 'name') return 's';
     if (INT_LEAVES.has(leaf)) return 'i';
@@ -114,10 +114,11 @@
   const DCA_COUNT = 8;
   const muteGroupPath = (g) => `/config/mute/${g}`;
   const FX_SLOTS = 8;
-  const FX_PARAMS = 16;
   const fxTypePath = (n) => `/fx/${n}/type`;
   const fxParPath = (n, i) => `/fx/${n}/par/${pad2(i)}`;
-  const FX_TYPES = ['HALL', 'AMBI', 'RPLT', 'ROOM', 'CHAM', 'PLAT', 'VREV', 'VRM', 'GATE', 'RVRS', 'DLY', '3TAP', '4TAP', 'CRS', 'FLNG', 'PHAS', 'DIMC', 'FILT', 'ROTA', 'PAN', 'SUB', 'D/RV', 'CR/R', 'FL/R', 'D/CR', 'D/FL', 'MODD', 'GEQ2', 'GEQ', 'TEQ2', 'TEQ', 'DES2', 'DES', 'P1A', 'P1A2', 'PQ5', 'PQ5S', 'WAVD', 'LIM', 'CMB', 'CMB2', 'FAC', 'FAC1M', 'FAC2', 'LEC', 'LEC2', 'ULC', 'ULC2', 'ENH2', 'ENH', 'EXC2', 'EXC', 'IMG', 'EDI', 'SON', 'AMP2', 'AMP', 'DRV2', 'DRV', 'PIT2', 'PIT'];
+  const fxSourcePath = (n, side) => `/fx/${n}/source/${side}`;
+  // Where a channel or bus has an effect inserted: 0 off, 1..16 = FX1L, FX1R … FX8R, then Aux 1-6.
+  const insertPaths = (s) => (['ch', 'bus', 'mtx', 'main', 'mono'].includes(s.kind) ? [`${s.prefix}/insert/on`, `${s.prefix}/insert/sel`] : null);
 
   // ---- Parameter lists ---------------------------------------------------
   /** Loaded for every strip at connect. */
@@ -226,7 +227,6 @@
     dynThr: { label: 'Threshold', map: lin(-60, 0), fmt: (u) => u.toFixed(1) + ' dB' },
     knee: { label: 'Knee', map: lin(0, 5), fmt: (u) => u.toFixed(0) },
     headamp: { label: 'Gain', map: lin(-12, 60), fmt: (u) => fmtDb(u) + ' dB' },
-    fxPar: { label: 'Param', fmt: (v) => (v * 100).toFixed(0) + '%' },
     mgain: { label: 'Makeup', map: lin(0, 24), fmt: (u) => u.toFixed(1) + ' dB' },
     mix: { label: 'Mix', map: lin(0, 100), fmt: (u) => u.toFixed(0) + '%' },
   };
@@ -256,6 +256,14 @@
   // /meters/2: 49 = 16 bus, 6 mtx, 2 main LR, 1 mono, 16 bus GR, 6 mtx GR, 1 LR GR, 1 mono GR
   const METER_BANKS = { 0: 70, 1: 96, 2: 49 };
 
+  // /meters/15 carries the console's spectrum analyzer: 100 levels in dB, from
+  // 20 Hz to 18.66 kHz in equal musical steps. The console has one analyzer; its
+  // source is numbered like the solo buttons.
+  const RTA_BANK = 15;
+  const RTA_BANDS = Array.from({ length: 100 }, (_, i) => 20 * Math.pow(2, i / 10.034));
+  const RTA_SOURCE_PATH = '/-stat/rtasource';
+  const rtaSourceOf = (s) => (s.caps.dca ? null : s.caps.solo + s.n - 1);
+
   // ---- Scenes ------------------------------------------------------------
   const SCENE_COUNT = 100;
   const sceneNamePath = (i) => `/-show/showfile/scene/${String(i).padStart(3, '0')}/name`;
@@ -265,7 +273,7 @@
     KINDS, strip, strips, ALL_STRIPS, STRIP_BY_ID, sendLevel, sendOn, sendPan, busLinkPath,
     typeOf, overviewPaths, stripViewPaths, detailPaths, globalPaths, copyableSuffixes, GATE_KEYS, DYN_KEYS,
     sourceName, SOURCE_OPTIONS, haIndexPath, headampPath, headampName,
-    MUTE_GROUPS, DCA_COUNT, muteGroupPath, FX_SLOTS, FX_PARAMS, fxTypePath, fxParPath, FX_TYPES,
+    MUTE_GROUPS, DCA_COUNT, muteGroupPath, FX_SLOTS, fxTypePath, fxParPath, fxSourcePath, insertPaths, RTA_BANK, RTA_BANDS, RTA_SOURCE_PATH, rtaSourceOf,
     faderToDb, dbToFader, fmtDb, fmtHz, PARAMS, ENUMS, RATIO_VALUES,
     COLORS, COLOR_NAMES, colorOf, METER_BANKS,
     SCENE_COUNT, sceneNamePath, CURRENT_SCENE_PATH, pad2,

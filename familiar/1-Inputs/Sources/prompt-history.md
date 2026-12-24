@@ -234,6 +234,14 @@ Every message the user typed while the app was built, word for word (typos inclu
 
 > i will continue from diff claude it should be working as it is working here like share all the prompt and thing which i gave you make sure do 100% perfect
 
+## 53. 2026-12-24
+
+> On a Windows system, when I open this EQ, it is getting down, like the bottom place is not getting visible or not controllable. So I have to scroll above, and then only the EQ setting is getting accessible. So also, if I click this, what is this? If I click this channel, so again there is a problem. Like it is not getting closed. So if I click on it, it is getting opened, right? So again, if I click, it should get closed. So likewise, I'm expecting, and then so install the REA into this laptop so that you can get this mixing stations reverse engineering, so that we will get to know how this project is built and what all features are required. So just get that.
+
+## 54. 2026-12-24
+
+> And then when I use this fit 32, the DCAs are not getting like lesser in size, like getting smaller, but all other no, these things are getting smaller. What is the issue? Just check that out, and how we can make it consistent. You just check that part. Yeah, that's it. and try to check all the features which this mixing station app is providing, and then whatever are missing. So you can run whatever agents you want and do whatever you want. Like, just think about it. And one more thing, this FX panel is completely not developed. I think only I can see the knobs, but in mixing station it is not like that. It is has some plugins, plugin appearance and things. Just check that out. And then coming to this uh, monitoring mode which we developed for ourselves, like leveling the live levels and not getting it to jar. Yeah, so that is not clear to me, and develop it very clear so that it would be very useful also. Yeah, check that out. Also have a recorder or something so that we can capture the log, but it shouldn't be default turned on. We can turn on, and so this recorder is just to get the signal levels at each of the service point, like each of second or whatever is feasible, and want to make some performance issue on the mixer and on system. So just check that out.
+
 ## Answers to the agent's questions
 
 - Which platform for your own X32 control app? **Desktop app** (other choices offered: web app, Python script).

@@ -14,9 +14,11 @@
         <button data-view="sends">Monitor mixes</button>
         <button data-view="sermon">Live stream</button>
         <button data-view="fx">FX rack</button>
+        <button data-view="levels">Levels</button>
         <button data-view="scenes">Scenes</button>
       </nav>
       <div class="conn">
+        <button id="recPill" class="ghost rec-pill" title="Recording levels" hidden></button>
         <button id="outroPill" class="ghost outro-pill" title="End of service" hidden></button>
         <button id="sermonPill" class="ghost sermon-pill" title="Sermon mode">Sermon mode</button>
         <div class="alert-wrap">
@@ -59,7 +61,14 @@
       </section>
 
       <section class="view" id="view-fx" hidden>
-        <div class="fx-grid" id="fxGrid"></div>
+        <div class="fx-view">
+          <div class="fx-list" id="fxList"></div>
+          <div class="fx-panel" id="fxPanel"></div>
+        </div>
+      </section>
+
+      <section class="view" id="view-levels" hidden>
+        <div class="sermon-view" id="levelsView"></div>
       </section>
 
       <section class="view" id="view-scenes" hidden>
@@ -70,7 +79,12 @@
 
     <div class="toast-stack" id="toastStack"></div>
     <script src="../shared/x32.js"></script>
+    <script src="../shared/x32fx.js"></script>
     <script src="eq.js"></script>
+    <script src="tools.js"></script>
+    <script src="fx.js"></script>
+    <script src="live.js"></script>
+    <script src="levels.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

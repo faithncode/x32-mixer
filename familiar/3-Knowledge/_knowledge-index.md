@@ -8,3 +8,4 @@
 | Page | Source date | Track | One-line summary | Supersedes / superseded by | Last verified | Review by |
 |------|-------------|-------|------------------|----------------------------|---------------|-----------|
 | [how-to-work-on-this-app.md](how-to-work-on-this-app.md) | 2026-12-14 | shared | How to talk with the user, make changes, product rules, releases, new-computer setup | — | 2026-12-14 | — |
+| [mixing-station-comparison.md](mixing-station-comparison.md) | 2026-12-24 | shared | Mixing Station's public feature list against this app; do not reverse engineer it | — | 2026-12-24 | — |

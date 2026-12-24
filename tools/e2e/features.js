@@ -1,0 +1,137 @@
+// The newer tools, used inside the real app against the emulator: FX rack, mix
+// copy, channel presets, moving faders together, DCA spill, live spectrum, level
+// recorder. Results are read back from the console, not from the app's own idea.
+const { app } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const USER = fs.mkdtempSync(path.join(os.tmpdir(), 'x32-e2e-'));
+process.env.X32_USERDATA = USER;
+app.setPath('userData', USER);
+const ROOT = path.join(__dirname, '..', '..');
+const { X32Client } = require(path.join(ROOT, 'src/main/x32client'));
+const { startEmulator } = require(path.join(ROOT, 'tools/x32-emulator'));
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const problems = [];
+const check = (ok, what) => { console.log(ok ? 'ok  ' : 'BAD ', what); if (!ok) problems.push(what); };
+const near = (a, b, tol = 0.01) => typeof a === 'number' && Math.abs(a - b) <= tol;
+let client;
+const realConnect = X32Client.prototype.connect;
+X32Client.prototype.connect = function (...a) { client = this; return realConnect.apply(this, a); };
+
+app.on('browser-window-created', (_e, w) => {
+  w.webContents.on('console-message', (_e2, level, msg) => { if (level >= 2 && !/Security Warning/.test(msg)) check(false, `renderer: ${msg}`); });
+  w.webContents.once('did-finish-load', async () => {
+    const js = (c) => w.webContents.executeJavaScript(`(async()=>{${c}})()`);
+    const ask = async (...paths) => {
+      await pause(300); // let the app's last changes go out first
+      for (const p of paths) client.state.delete(p);
+      client.query(paths);
+      await pause(500);
+      return paths.map((p) => client.state.get(p));
+    };
+    const click = (sel, text) => js(`const b=[...document.querySelectorAll(${JSON.stringify(sel)})].filter(b=>b.textContent.trim()===${JSON.stringify(text)}).at(-1); if(!b) throw new Error('no button ${text}'); b.click()`);
+    try {
+      const port = 10700 + Math.floor(Math.random() * 500);
+      await startEmulator(port, { quiet: true });
+      await pause(1500);
+      await js(`await window.x32.connect('127.0.0.1',${port})`);
+      await pause(1500);
+
+      // FX: lists are whole numbers, a new effect brings its own settings.
+      await js(`showView('fx'); openFxSlot(5)`);
+      await pause(500);
+      check(await js(`return document.querySelectorAll('.geq-band').length`) === 32, 'graphic EQ shows 31 bands and a master');
+      await js(`openFxSlot(2)`);
+      await pause(400);
+      await click('.fx-selector button', 'Cross');
+      const mode = await js(`return X32FX.defOf(2, state.get(X32.fxTypePath(2))).params.findIndex(p=>p.label==='Mode')+1`);
+      const modePath = await js(`return X32.fxParPath(2, ${mode})`);
+      check((await ask(modePath))[0] === 1, 'effect switch reaches the console as a whole number');
+      await js(`openFxSlot(5); openFxPicker(5)`);
+      const target = await js(`return [...document.querySelectorAll('.fx-pick')].find(b=>!b.classList.contains('active')).textContent`);
+      await click('.fx-pick', target);
+      await click('.modal button', 'Change effect');
+      await pause(1200);
+      check(await js(`return fxTypeName(5)`) === target && await js(`return document.querySelector('.fx-plate-name').textContent`) === target, `slot 5 changed to ${target}`);
+      check(await js(`return X32FX.defOf(5, state.get(X32.fxTypePath(5))).params.every((_, i) => known(X32.fxParPath(5, i+1)))`), 'the new effect’s settings were read');
+
+      // Monitor mix copy and undo.
+      const lv = (ch, bus) => `/ch/${String(ch).padStart(2, '0')}/mix/${String(bus).padStart(2, '0')}/level`;
+      const on = (ch, bus) => lv(ch, bus).replace('level', 'on');
+      await js(`const s=srcStrip; await loadAll([...mixPaths(3),...mixPaths(4)]); setParam(X32.sendLevel(s('ch1'),3),0.6); setParam(X32.sendLevel(s('ch2'),3),0.3); setParam(X32.sendOn(s('ch2'),3),0); setParam(X32.sendLevel(s('ch1'),4),0.2)`);
+      await pause(400);
+      await js(`currentBus=4; showView('sends'); openMixTools(4); document.querySelector('.mix-copy select').value='3'`);
+      await click('.modal button', 'Copy here');
+      await click('.modal button', 'Copy mix');
+      await pause(3000);
+      let r = await ask(lv(1, 4), lv(2, 4), on(2, 4));
+      check(near(r[0], 0.6) && near(r[1], 0.3) && r[2] === 0, `mix copied (${r})`);
+      await js(`openMixTools(4)`);
+      await click('.modal button', 'Undo the last change to this mix');
+      await pause(3000);
+      r = await ask(lv(1, 4), on(2, 4));
+      check(near(r[0], 0.2) && r[1] === 1, `mix copy undone (${r})`);
+      await js(`busGroups(4).mutes.push({id:'m',name:'M',members:['ch1'],muted:true}); reconcileMutes(4); await writeMix(4, {ch1:{level:0.9,on:1}}, 'x')`);
+      r = await ask(lv(1, 4), on(1, 4));
+      check(near(r[0], 0.2) && r[1] === 0, 'a mix with a muted group is left alone');
+
+      // Channel preset: save, spoil, load only the EQ.
+      await js(`showView('mixer'); const p='/ch/09'; await loadAll([p+'/eq/2/g',p+'/dyn/thr']); setParam(p+'/eq/2/g',0.7); setParam(p+'/dyn/thr',0.5); openChannelPresets(srcStrip('ch9')); document.querySelector('.preset-save input').value='Test'`);
+      await click('.modal button', 'Save');
+      await pause(1500);
+      await js(`setParam('/ch/09/eq/2/g',0.2); setParam('/ch/09/dyn/thr',0.9)`);
+      for (const t of ['Compressor', 'Gate', 'Trim & low cut']) await click('.preset-scope button', t);
+      await click('.preset-row button', 'Load');
+      await click('.modal button', 'Load');
+      await pause(2500);
+      r = await ask('/ch/09/eq/2/g', '/ch/09/dyn/thr');
+      check(near(r[0], 0.7, 0.02) && near(r[1], 0.9, 0.02), `preset loaded the EQ and nothing else (${r})`);
+      await js(`document.querySelectorAll('.modal-back').forEach(m=>m.remove())`);
+
+      // Move together: same number of dB, and the balance survives the bottom.
+      await js(`const d=X32.dbToFader; setParam('/ch/05/mix/fader',d(-10)); setParam('/ch/06/mix/fader',d(-20)); setGang(true); toggleGang('ch5'); toggleGang('ch6');
+        const mv=(x)=>{gangFader('/ch/05/mix/fader',d(x)); setParam('/ch/05/mix/fader',d(x));}; mv(-5); window.__a=X32.faderToDb(state.get('/ch/06/mix/fader')); mv(-85); mv(-10); setGang(false)`);
+      check(near(await js('return window.__a'), -15, 0.3), 'second fader moved by the same dB');
+      r = await ask('/ch/06/mix/fader');
+      check(near(await js(`return X32.faderToDb(${r[0]})`), -20, 0.3), `balance is kept after going to the bottom and back (${r})`);
+
+      // DCA spill.
+      await js(`await spillDca(1)`);
+      check(await js(`return [...document.querySelectorAll('#mixerStrips [data-strip]')].map(e=>e.dataset.strip).join()`) === 'ch1,ch2,ch3,ch4', 'spill shows only the DCA’s channels');
+      await js(`await spillDca(null)`);
+      check(await js(`return document.querySelectorAll('#mixerStrips [data-strip]').length`) >= 8, 'spill goes back to all channels');
+
+      // Live spectrum: borrowed analyzer is given back.
+      const src = '/-stat/rtasource';
+      const [before] = await ask(src);
+      await js(`store.setItem('spectrum','true'); select('ch6','eq')`);
+      await pause(1500);
+      check(await js(`return (meterValues[15]||[]).length`) === 100, 'spectrum data arrives');
+      check((await ask(src))[0] === 5, 'analyzer follows the open channel');
+      await js(`toggleSelect('ch6')`);
+      await pause(800);
+      const [after] = await ask(src);
+      check(after === before, `analyzer goes back to its earlier source (${before} → ${after})`);
+
+      // Recorder: off by default, writes one row a second, summary by part.
+      check(!(await js(`return (await window.x32.recorder.status()).on`)), 'recorder is off by default');
+      await js(`showView('levels')`);
+      await click('#levelsView button', 'Start recording');
+      await pause(300);
+      await click('.rec-parts button', 'Worship');
+      await pause(3200);
+      await click('.rec-parts button', 'Sermon');
+      await pause(3200);
+      await click('#levelsView button', 'Stop');
+      await pause(600);
+      const rec = await js(`const l=await window.x32.recorder.list(); return {n:l.length, d:await window.x32.recorder.read(l[0].name)}`);
+      check(rec.n === 1 && rec.d.points.length >= 5 && rec.d.points.length <= 8, `one row a second (${rec.d.points.length} rows in 6.7 s)`);
+      check(rec.d.parts.map((p) => p.name).filter(Boolean).join() === 'Worship,Sermon', 'parts are kept apart');
+      check(!(await js(`return recStatus.on`)), 'recorder stopped');
+    } catch (e) { problems.push(e.message); console.log(e.stack); }
+    console.log(problems.length ? `FAIL features: ${problems.join('; ')}` : 'PASS features');
+    app.exit(problems.length ? 1 : 0);
+  });
+});
+require(path.join(ROOT, 'src/main/main.js'));

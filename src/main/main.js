@@ -1,8 +1,10 @@
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
 const { X32Client, discover } = require('./x32client');
 const { createStore } = require('./store');
+const { createRecorder } = require('./recorder');
 
 // Dev/test runs can use their own settings folder so they never touch the user's.
 if (process.env.X32_USERDATA) app.setPath('userData', process.env.X32_USERDATA);
@@ -27,11 +29,14 @@ const client = new X32Client();
 let win = null;
 
 function createWindow() {
+  // Never larger than the screen: with Windows display scaling a laptop can have
+  // under 700 usable pixels, and the bottom of the window would be out of reach.
+  const area = screen.getPrimaryDisplay().workAreaSize;
   win = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 1000,
-    minHeight: 640,
+    width: Math.min(1440, area.width),
+    height: Math.min(900, area.height),
+    minWidth: Math.min(1000, area.width),
+    minHeight: Math.min(640, area.height),
     backgroundColor: '#15171b',
     title: 'X32 Mixer',
     webPreferences: {
@@ -56,6 +61,31 @@ const toRenderer = (channel, payload) => {
 };
 
 client.on('status', (s) => toRenderer('x32:status', s));
+// Level recorder (off until the operator starts it).
+const recordingsDir = () => path.join(process.env.X32_USERDATA || app.getPath('documents'), 'X32 Mixer recordings');
+const recorder = createRecorder({ dir: recordingsDir(), onStatus: (s) => toRenderer('rec:status', s) });
+client.on('meters', recorder.meters);
+ipcMain.handle('rec:status', () => recorder.status());
+ipcMain.handle('rec:start', (_e, opts) => recorder.start(opts));
+ipcMain.handle('rec:stop', () => recorder.stop());
+ipcMain.handle('rec:mark', (_e, part) => recorder.mark(part));
+ipcMain.on('rec:heard', (_e, kind) => recorder.heard(kind));
+ipcMain.handle('rec:list', () => recorder.list());
+ipcMain.handle('rec:read', (_e, name) => recorder.read(name));
+ipcMain.handle('rec:folder', () => {
+  fs.mkdirSync(recordingsDir(), { recursive: true });
+  return shell.openPath(recordingsDir());
+});
+let recorderClosed = false;
+app.on('before-quit', (e) => {
+  if (recorderClosed || !recorder.status().on) return;
+  e.preventDefault(); // finish the file first
+  recorder.close().finally(() => {
+    recorderClosed = true;
+    app.quit();
+  });
+});
+
 client.on('updates', (batch) => toRenderer('x32:updates', batch));
 
 // Forward meters at most ~25 fps per bank. Packets in between are folded in with
@@ -86,6 +116,7 @@ ipcMain.handle('x32:query', (_e, paths) => {
 ipcMain.handle('x32:snapshot', () => client.snapshot());
 ipcMain.handle('x32:read', (_e, paths) => client.read(paths));
 ipcMain.on('x32:set', (_e, p, value) => client.set(p, value));
+ipcMain.on('x32:rta', (_e, on) => client.setRta(Boolean(on)));
 ipcMain.on('x32:command', (_e, address, args) => client.send(address, args));
 
 // Development helpers: X32_AUTOCONNECT=<host> connects on launch; X32_CAPTURE=<dir>
@@ -105,7 +136,6 @@ function devHooks(w) {
   }
   const dir = process.env.X32_CAPTURE;
   if (!dir) return;
-  const fs = require('node:fs');
   const steps = (process.env.X32_SCRIPT || '').split('|||').filter((s) => s.trim());
   w.webContents.once('did-finish-load', async () => {
     const pause = (ms) => new Promise((r) => setTimeout(r, ms));

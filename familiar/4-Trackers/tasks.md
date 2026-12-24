@@ -1,6 +1,6 @@
 <!-- familiar-state-schema: 1.0 -->
-<!-- revision: 2 -->
-<!-- last-updated: 2026-12-14 -->
+<!-- revision: 3 -->
+<!-- last-updated: 2026-12-24 -->
 # Tasks — X32 Mixer
 
 Conventions: `.familiar/core/state-schema.md` → Tracker conventions.
@@ -11,6 +11,8 @@ Conventions: `.familiar/core/state-schema.md` → Tracker conventions.
 - [ ] T-03 Check whether Sermon mode and clip guard can mistake late console replies for a hand move, as End of service did. Owner: agent. No date: not investigated.
 - [ ] T-05 Verify on a real console the items in `../README.md` → "Not yet verified on a real console". Owner: user. No date: needs the console.
 - [ ] T-06 Scene change during an announcement video can drop or mute playback; advised X32 Channel Safe on the playback channel (console setting, no app change). Owner: user. No date: user to try.
+- [ ] T-07 Release v0.2.7 once the user says yes. Owner: user. No date.
+- [ ] T-08 Compare a few effect panels, the live spectrum and the EQ height with the real console and a Windows PC. Owner: user. No date: after v0.2.7.
 
 ## Done
 

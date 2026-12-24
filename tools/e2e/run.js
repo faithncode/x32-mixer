@@ -1,12 +1,12 @@
-// Runs the End of service check in every mode. A window opens for each one.
+// Runs the End of service check in every mode, and the other features once. A window opens for each one.
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const electron = require('electron'); // from Node this is the path to the binary
 
 const modes = process.argv.slice(2);
 let failed = 0;
-for (const mode of modes.length ? modes : ['clean', 'lossy', 'byhand', 'slow', 'lossyback', 'handmove']) {
-  const r = spawnSync(electron, [path.join(__dirname, 'end-of-service.js')], {
+for (const mode of modes.length ? modes : ['clean', 'lossy', 'byhand', 'slow', 'lossyback', 'handmove', 'features']) {
+  const r = spawnSync(electron, [path.join(__dirname, mode === 'features' ? 'features.js' : 'end-of-service.js')], {
     env: { ...process.env, MODE: mode },
     encoding: 'utf8',
     timeout: 90000,

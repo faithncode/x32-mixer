@@ -5,6 +5,7 @@ const net = require('node:net');
 const { EventEmitter } = require('node:events');
 const osc = require('./osc');
 const X32 = require('../shared/x32');
+const X32FX = require('../shared/x32fx');
 
 const X32_PORT = 10023;
 const XREMOTE_INTERVAL_MS = 8000; // console drops /xremote clients after 10 s
@@ -41,6 +42,7 @@ class X32Client extends EventEmitter {
     this.lastPump = 0;
     this.wasLost = false;
     this.readers = new Set(); // pending read() calls
+    this.rta = false; // spectrum data only while a screen shows it
   }
 
   connect(host, port = X32_PORT) {
@@ -127,7 +129,7 @@ class X32Client extends EventEmitter {
   }
 
   /** Set a parameter; value type comes from the path unless given. */
-  set(path, value, type = X32.typeOf(path)) {
+  set(path, value, type = X32FX.wireType(path, (p) => this.state.get(p)) || X32.typeOf(path)) {
     if (typeof path !== 'string' || !path.startsWith('/')) return;
     if (type !== 's' && !Number.isFinite(value)) return; // never put NaN on the wire
     const v = type === 'i' ? Math.round(value) : value;
@@ -197,7 +199,7 @@ class X32Client extends EventEmitter {
 
     if (address.startsWith('/meters/')) {
       const bank = Number(address.slice(8));
-      if (Buffer.isBuffer(args[0])) this.emit('meters', { bank, values: osc.decodeMeterBlob(args[0]) });
+      if (Buffer.isBuffer(args[0])) this.emit('meters', { bank, values: bank === X32.RTA_BANK ? osc.decodeRtaBlob(args[0]) : osc.decodeMeterBlob(args[0]) });
       return;
     }
     if (args.length === 0) return;
@@ -232,7 +234,14 @@ class X32Client extends EventEmitter {
 
   _subscribeMeters() {
     if (this.status.state !== 'connected') return;
-    for (const b of METER_BANKS) this.send('/meters', [osc.str(`/meters/${b}`)]);
+    for (const b of this.rta ? [...METER_BANKS, X32.RTA_BANK] : METER_BANKS) this.send('/meters', [osc.str(`/meters/${b}`)]);
+  }
+
+  /** Turn the spectrum data on or off. Off: not renewed, so the console stops it within 10 s. */
+  setRta(on) {
+    if (this.rta === on) return;
+    this.rta = on;
+    if (on && this.status.state === 'connected') this.send('/meters', [osc.str(`/meters/${X32.RTA_BANK}`)]);
   }
 
   _pumpQueue() {

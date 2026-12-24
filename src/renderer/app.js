@@ -1,4 +1,4 @@
-/* global X32, EQMath */
+/* global X32, EQMath, gang, gangFader, gangSwitch, gangHas, toggleGang, GangButton, spill, spillDca, spillMix, spillMembers, openChannelPresets, openMixTools, spectrumOn, rtaFollow, drawSpectrum, renderFx, disposeFx, renderLevels, levelsScope, initRecorder, renderSermonView, refreshSermonView */
 'use strict';
 
 // ---------------------------------------------------------------------------
@@ -110,12 +110,13 @@ function setParam(path, value) {
     outScheduled = true;
     // A timer (not requestAnimationFrame) so changes still go out while the
     // window is minimized or covered.
-    setTimeout(() => {
-      outScheduled = false;
-      for (const [p, v] of outbox) window.x32.set(p, v);
-      outbox.clear();
-    }, 16);
+    setTimeout(flushOutbox, 16);
   }
+}
+function flushOutbox() {
+  outScheduled = false;
+  for (const [p, v] of outbox) window.x32.set(p, v);
+  outbox.clear();
 }
 const command = (address, args = []) => window.x32.command(address, args);
 const int = (value) => ({ type: 'i', value });
@@ -128,6 +129,7 @@ async function load(paths) {
 
 // What the console itself reports right now.
 async function readConsole(paths) {
+  flushOutbox(); // changes still waiting go first, or the answer would be the old value
   const got = await window.x32.read(paths);
   for (const [p, v] of got) if (!dragging.has(p)) apply(p, v);
   return new Map(got);
@@ -233,12 +235,12 @@ function stepFaderDb(v, deltaDb) {
   const next = db + deltaDb;
   return next < -89 ? 0 : X32.dbToFader(Math.min(10, next));
 }
-const levelMenu = (path, label) => [
-  { label: '0 dB (unity)', action: () => setParam(path, 0.75) },
-  { label: '−5 dB', action: () => setParam(path, X32.dbToFader(-5)) },
-  { label: '−10 dB', action: () => setParam(path, X32.dbToFader(-10)) },
-  { label: '−20 dB', action: () => setParam(path, X32.dbToFader(-20)) },
-  { label: `−∞ (${label})`, action: () => setParam(path, 0), danger: true },
+const levelMenu = (path, label, set = setParam) => [
+  { label: '0 dB (unity)', action: () => set(path, 0.75) },
+  { label: '−5 dB', action: () => set(path, X32.dbToFader(-5)) },
+  { label: '−10 dB', action: () => set(path, X32.dbToFader(-10)) },
+  { label: '−20 dB', action: () => set(path, X32.dbToFader(-20)) },
+  { label: `−∞ (${label})`, action: () => set(path, 0), danger: true },
 ];
 
 function toast(msg) {
@@ -367,7 +369,9 @@ function Fader(scope, path) {
     f.setAttribute('aria-valuetext', `${X32.fmtDb(X32.faderToDb(value))} dB`);
   });
   const commit = (v) => {
-    if (known(path)) setParam(path, clamp01(v));
+    if (!known(path)) return;
+    if (gang.on) gangFader(path, clamp01(v));
+    setParam(path, clamp01(v));
   };
 
   // Grabbing a fader only moves it: it never selects the strip or changes the layout.
@@ -381,7 +385,7 @@ function Fader(scope, path) {
     beginDrag(e, f, [path], (ev) => commit(startV + ((startY - ev.clientY) / h) * (ev.shiftKey ? 0.15 : 1)));
   });
   f.addEventListener('contextmenu', (e) => {
-    if (known(path)) showMenu(e, 'Set level', levelMenu(path, 'off'));
+    if (known(path)) showMenu(e, 'Set level', levelMenu(path, 'off', (_p, v) => commit(v)));
   });
   f.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -434,7 +438,7 @@ function PanBar(scope, path) {
 // Rotary knob for a normalized 0..1 parameter.
 // `steps` makes the knob select one of N integer values (stored as 0..N-1).
 function Knob(scope, path, role, { label, def = 0.5, size = 46, steps = 0 } = {}) {
-  const d = X32.PARAMS[role];
+  const d = typeof role === 'object' ? role : X32.PARAMS[role];
   const arc = el('div', { class: 'knob-arc' });
   const knob = el('div', { class: 'knob', tabindex: 0, style: `--size:${size}px` }, [arc, el('div', { class: 'knob-cap' }, [el('div', { class: 'knob-pointer' })])]);
   const out = el('div', { class: 'knob-val' });
@@ -731,6 +735,12 @@ function select(id, tab) {
   for (const fn of selectListeners) fn(id);
 }
 
+// Clicking what is already open closes it. With a tab, a click while another tab
+// is showing switches to it instead.
+function toggleSelect(id, tab) {
+  select(selectedId === id && (!tab || tab === detailTab) ? null : id, tab);
+}
+
 function groupMuted(s) {
   if (!s.grpMute) return false;
   const mask = state.get(s.grpMute) | 0;
@@ -768,7 +778,7 @@ function Strip(scope, s, mode = {}) {
   const isDca = s.kind === 'dca';
   const selectable = !isDca;
   const nameEl = NameLabel(scope, s);
-  const head = el('div', { class: 'strip-head', title: 'Click to select · right-click for rename, color, copy/paste' }, [el('span', { class: 'strip-num', text: s.shortLabel }), nameEl]);
+  const head = el('div', { class: 'strip-head', title: 'Click to open or close · right-click for rename, color, copy/paste' }, [el('span', { class: 'strip-num', text: s.shortLabel }), nameEl]);
   head.addEventListener('contextmenu', (e) => stripMenu(e, s, nameEl));
   scope.watch(s.color, (c) => {
     const ci = c | 0;
@@ -791,7 +801,7 @@ function Strip(scope, s, mode = {}) {
     dbOut.textContent = typeof v === 'number' ? X32.fmtDb(X32.faderToDb(v)) : '—';
   });
 
-  const thumb = s.caps.eqBands ? EqThumb(scope, s, () => select(s.id, 'eq')) : el('div', { class: 'strip-thumb empty', text: isDca ? 'DCA' : '' });
+  const thumb = s.caps.eqBands ? EqThumb(scope, s, () => toggleSelect(s.id, 'eq')) : el('div', { class: 'strip-thumb empty', text: isDca ? 'DCA' : '' });
   const badges = s.caps.dca ? el('div', { class: 'strip-badges' }) : DynBadges(scope, s);
 
   // In a monitor mix the button is the send's on/off: lit green "ON" when the
@@ -804,9 +814,12 @@ function Strip(scope, s, mode = {}) {
     scope.watchAll(paths, () => mute.classList.toggle('grp', groupMuted(s)));
   }
   const solo = Toggle(scope, s.solo, 'S', { cls: 'solo', title: 'Solo' });
-  const selBtn = selectable ? el('button', { class: 'toggle sel', text: 'SEL', onclick: () => select(selectedId === s.id ? null : s.id) }) : null;
+  mute.addEventListener('click', () => gang.on && gangSwitch(onPath, state.get(onPath)));
+  const selBtn = selectable
+    ? el('button', { class: 'toggle sel', text: 'SEL', onclick: () => toggleSelect(s.id) })
+    : el('button', { class: `toggle spill${spill.mixer === s.n ? ' on' : ''}`, text: 'SPILL', title: 'Show only the channels in this DCA', onclick: () => (spill.mixer === s.n ? spillDca(null) : spillDca(s.n)) });
 
-  const root = el('div', { class: `strip strip-${s.kind}${mode.sendTo ? ' strip-send' : ''}`, 'data-strip': s.id }, [
+  const root = el('div', { class: `strip strip-${s.kind}${mode.sendTo ? ' strip-send' : ''}${gangHas(s.id) ? ' ganged' : ''}`, 'data-strip': s.id }, [
     head,
     mode.sendTo ? el('div', { class: `strip-tag${mode.tag ? '' : ' none'}`, text: mode.tag || '—', title: mode.tag ? `In mix DCA ${mode.tag}` : '' }) : null,
     thumb,
@@ -825,8 +838,11 @@ function Strip(scope, s, mode = {}) {
     selectListeners.add(upd);
     scope.add(() => selectListeners.delete(upd));
     upd(selectedId);
-    head.addEventListener('click', () => select(s.id));
   }
+  head.addEventListener('click', () => {
+    if (gang.on) toggleGang(s.id);
+    else if (selectable) toggleSelect(s.id);
+  });
   return root;
 }
 
@@ -862,9 +878,10 @@ function renderLayerBar() {
   barScope = makeScope();
   const layers = LAYERS.map((l) =>
     el('button', {
-      class: l.id === currentLayer ? 'active' : '',
+      class: l.id === currentLayer && !spill.mixer ? 'active' : '',
       text: l.label,
       onclick: () => {
+        spill.mixer = null;
         currentLayer = l.id;
         store.setItem('layer', l.id);
         renderLayerBar();
@@ -872,7 +889,8 @@ function renderLayerBar() {
       },
     }),
   );
-  if (currentLayer === 'custom') layers.push(el('button', { class: 'ghost', text: 'Edit…', onclick: openCustomEditor }));
+  if (spill.mixer) layers.push(el('button', { class: 'active spill-chip', text: `${nameOf(X32.STRIP_BY_ID[`dca${spill.mixer}`])} ✕`, title: 'Back to all channels', onclick: () => spillDca(null) }));
+  else if (currentLayer === 'custom') layers.push(el('button', { class: 'ghost', text: 'Edit…', onclick: openCustomEditor }));
 
   const mgs = [];
   for (let g = 1; g <= X32.MUTE_GROUPS; g++) mgs.push(Toggle(barScope, X32.muteGroupPath(g), String(g), { cls: 'mg', title: `Mute group ${g}` }));
@@ -881,22 +899,30 @@ function renderLayerBar() {
 
   $('layerbar').replaceChildren(
     el('div', { class: 'layer-group' }, layers),
-    el('div', { class: 'layer-group right' }, [el('span', { class: 'bar-label', text: 'MUTE GRP' }), ...mgs, clear]),
+    el('div', { class: 'layer-group right' }, [GangButton(), el('span', { class: 'bar-label', text: 'MUTE GRP' }), ...mgs, clear]),
   );
+}
+
+// Compact view: 32 channels plus everything pinned on the right (mix DCAs, bus,
+// main) share the width equally, so all strips are the same size.
+function setFit(view, on) {
+  const v = $(`view-${view}`);
+  v.classList.toggle('fit32', on);
+  v.style.setProperty('--pinned', v.querySelector('.pinned').childElementCount);
 }
 
 function renderMixer() {
   mixerScope.dispose();
   mixerScope = makeScope();
   const layer = LAYERS.find((l) => l.id === currentLayer) || LAYERS[0];
-  const strips = layer.strips();
-  $('view-mixer').classList.toggle('fit32', layer.id === 'all32');
-  const pinned = [X32.STRIP_BY_ID.mono1, X32.STRIP_BY_ID.main1];
+  const strips = spill.mixer ? spillMembers(spill.mixer) : layer.strips();
+  const pinned = [...(spill.mixer ? [X32.STRIP_BY_ID[`dca${spill.mixer}`]] : []), X32.STRIP_BY_ID.mono1, X32.STRIP_BY_ID.main1];
   load([...strips, ...pinned].flatMap((s) => X32.stripViewPaths(s)));
   $('mixerStrips').replaceChildren(
-    ...(strips.length ? strips.map((s) => Strip(mixerScope, s)) : [el('div', { class: 'empty-note', text: 'Your custom layer is empty. Click “Edit…” to pick strips.' })]),
+    ...(strips.length ? strips.map((s) => Strip(mixerScope, s)) : [el('div', { class: 'empty-note', text: spill.mixer ? 'No channels are in this DCA. Add them on a channel’s Groups tab.' : 'Your custom layer is empty. Click “Edit…” to pick strips.' })]),
   );
   $('mixerPinned').replaceChildren(...pinned.map((s) => Strip(mixerScope, s)));
+  setFit('mixer', layer.id === 'all32' && !spill.mixer);
 }
 
 function openCustomEditor() {
@@ -1048,6 +1074,7 @@ function renderDetail(id) {
     colorSel,
     el('button', { class: 'ghost', text: 'Copy', title: 'Copy this strip’s settings', onclick: () => copyStrip(s) }),
     el('button', { class: 'ghost', text: 'Paste', disabled: !canPaste, title: clipboard ? `Paste settings from ${clipboard.from}` : 'Copy a strip first', onclick: () => pasteStrip(s) }),
+    s.caps.eqBands ? el('button', { class: 'ghost', text: 'Presets…', title: 'Save this channel’s sound, or load a saved one', onclick: () => openChannelPresets(s) }) : null,
     el('button', { class: 'ghost close', text: '✕', title: 'Close', onclick: () => select(null) }),
   ]);
   panel.replaceChildren(el('div', { class: 'detail-head' }, [title, tabBar, actions]), body);
@@ -1247,12 +1274,15 @@ function EqEditor(scope, s) {
   ro.observe(canvas);
   scope.add(() => ro.disconnect());
 
+  rtaFollow(scope, s);
   onFrame(scope, () => {
-    if (!dirty) return;
+    const spectrum = spectrumOn() && connState === 'connected';
+    if (!dirty && !spectrum) return;
     const g = prepCanvas(canvas);
     if (!g) return;
     dirty = false;
     const { ctx, w, h } = g;
+    if (spectrum) drawSpectrum(ctx, w, h, xOfF);
     ctx.font = '10px system-ui';
     ctx.lineWidth = 1;
     for (const f of [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
@@ -1383,11 +1413,20 @@ function EqEditor(scope, s) {
       ]),
     );
   }
+  const spectrumBtn = el('button', {
+    class: `eq-spectrum${spectrumOn() ? ' on' : ''}`,
+    text: 'Live spectrum',
+    title: 'Show the sound of this channel behind the curve. The console’s own analyzer follows along while this is on.',
+    onclick: () => {
+      store.setItem('spectrum', String(!spectrumOn()));
+      renderDetail(s.id);
+    },
+  });
   const side = [Toggle(scope, `${p}/eq/on`, 'EQ')];
   if (s.kind === 'ch') side.push(Toggle(scope, `${p}/preamp/hpon`, 'LOW CUT'), Knob(scope, `${p}/preamp/hpf`, 'hpf', { size: 40, def: 0.31 }));
   return el('div', { class: 'eq' }, [
     el('div', { class: 'hint', text: 'Drag a numbered point to change frequency and gain · scroll on it to change width · right-click it for more' }),
-    el('div', { class: 'eq-main' }, [el('div', { class: 'eq-side' }, side), canvas]),
+    el('div', { class: 'eq-main' }, [el('div', { class: 'eq-side' }, side), el('div', { class: 'eq-graph' }, [canvas, spectrumBtn])]),
     el('div', { class: 'eq-bands' }, bandCols),
   ]);
 }
@@ -1563,7 +1602,7 @@ function MixDcaStrip(scope, bus, d) {
     el('div', { class: 'strip-body' }, [MeterFrom(scope, () => mixDcaLevel(bus, d.members)), Fader(scope, path)]),
     dbOut,
     mute,
-    el('div', { class: 'btn-row' }, [el('button', { class: 'toggle', style: 'visibility:hidden', tabindex: -1, text: 'S' })]),
+    el('div', { class: 'btn-row' }, [el('button', { class: `toggle spill${spill.sends === d.id ? ' on' : ''}`, text: 'SPILL', title: 'Show only the channels in this mix DCA', onclick: () => spillMix(spill.sends === d.id ? null : d.id) })]),
   ]);
 }
 
@@ -1725,6 +1764,7 @@ function renderBusBar() {
           class: b.n === currentBus ? 'active' : '',
           onclick: () => {
             currentBus = b.n;
+            spill.sends = null;
             store.setItem('bus', String(b.n));
             renderBusBar();
             renderSends();
@@ -1737,6 +1777,7 @@ function renderBusBar() {
       }),
     ),
     el('div', { class: 'layer-group right' }, [
+      GangButton(),
       el('button', {
         class: dcaOnly() ? 'active' : '',
         text: 'DCAs only',
@@ -1759,6 +1800,7 @@ function renderBusBar() {
       }),
       el('span', { class: 'bar-label', text: 'MIX MUTE' }),
       ...MixMuteButtons(busScope, currentBus),
+      el('button', { class: 'ghost', text: 'Copy / save mix…', title: 'Copy another mix here, or save and load this one', onclick: () => openMixTools(currentBus) }),
       el('button', { class: 'ghost', text: 'Mix groups…', onclick: () => openMixGroupEditor(currentBus) }),
     ]),
   );
@@ -1768,7 +1810,8 @@ function renderSends() {
   sendScope.dispose();
   sendScope = makeScope();
   const bus = X32.STRIP_BY_ID[`bus${currentBus}`];
-  const sources = SEND_SOURCES();
+  const spilled = busGroups(currentBus).dcas.find((d) => d.id === spill.sends);
+  const sources = SEND_SOURCES().filter((s) => !spilled || spilled.members.includes(s.id));
   const link = X32.busLinkPath(currentBus);
   const linked = state.get(link) === 1;
   load([link, ...sources.flatMap((s) => [X32.sendLevel(s, currentBus), X32.sendOn(s, currentBus), ...(linked ? [X32.sendPan(s, currentBus)] : []), ...X32.stripViewPaths(s)]), ...X32.stripViewPaths(bus)]);
@@ -1780,46 +1823,14 @@ function renderSends() {
   const g = busGroups(currentBus);
   const dcaOf = new Map();
   for (const d of g.dcas) for (const id of d.members) dcaOf.set(id, dcaOf.has(id) ? `${dcaOf.get(id)} + ${d.name}` : d.name);
-  const only = dcaOnly();
-  $('view-sends').classList.toggle('fit32', fitSends() && !only);
+  const only = dcaOnly() && !spilled;
   const dcas = () => g.dcas.map((d) => MixDcaStrip(sendScope, currentBus, d));
   const channels = () => sources.map((s) => Strip(sendScope, s, { fader: X32.sendLevel(s, currentBus), on: X32.sendOn(s, currentBus), sendTo: currentBus, tag: dcaOf.get(s.id), pan: linked ? X32.sendPan(s, currentBus) : null }));
   const empty = () => [el('div', { class: 'empty-note', text: 'No mix DCAs on this bus yet. Click “Mix groups…” to add them.' })];
   $('sendStrips').replaceChildren(...(only ? (g.dcas.length ? dcas() : empty()) : channels()));
   trackMixDcaMembers(sendScope, currentBus);
   $('sendPinned').replaceChildren(...(only ? [] : dcas()), Strip(sendScope, bus));
-}
-
-// ---------------------------------------------------------------------------
-// FX rack
-// ---------------------------------------------------------------------------
-let fxScope = makeScope();
-function renderFx() {
-  fxScope.dispose();
-  fxScope = makeScope();
-  const paths = [];
-  for (let n = 1; n <= X32.FX_SLOTS; n++) {
-    paths.push(X32.fxTypePath(n));
-    for (let i = 1; i <= X32.FX_PARAMS; i++) paths.push(X32.fxParPath(n, i));
-  }
-  load(paths);
-  const cards = [];
-  for (let n = 1; n <= X32.FX_SLOTS; n++) {
-    const params = [];
-    for (let i = 1; i <= X32.FX_PARAMS; i++) params.push(Knob(fxScope, X32.fxParPath(n, i), 'fxPar', { label: `P${i}`, size: 34 }));
-    const rtn = n <= 4 ? X32.STRIP_BY_ID[`fxrtn${n * 2 - 1}`] : null;
-    const rtnInfo = el('span', { class: 'hint' });
-    if (rtn) fxScope.watch(rtn.fader, (v) => {
-      rtnInfo.textContent = `Return ${rtn.n}/${rtn.n + 1}: ${typeof v === 'number' ? X32.fmtDb(X32.faderToDb(v)) + ' dB' : '—'}`;
-    });
-    cards.push(
-      el('div', { class: 'fx-card' }, [
-        el('div', { class: 'fx-head' }, [el('span', { class: 'fx-num', text: `FX ${n}` }), Select(fxScope, X32.fxTypePath(n), X32.FX_TYPES), rtnInfo]),
-        el('div', { class: 'fx-params' }, params),
-      ]),
-    );
-  }
-  $('fxGrid').replaceChildren(...cards);
+  setFit('sends', fitSends() && !only && !spilled);
 }
 
 // ---------------------------------------------------------------------------
@@ -2190,6 +2201,7 @@ function revealStrip(id, type) {
   const s = X32.STRIP_BY_ID[id];
   if (!s) return;
   if (currentView !== 'mixer') showView('mixer');
+  if (spill.mixer) spillDca(null);
   const has = (l) => l.strips().some((x) => x.id === id);
   const layer = LAYERS.find((l) => l.id !== 'custom' && has(l));
   const shown = LAYERS.some((l) => l.id === currentLayer && has(l));
@@ -2735,219 +2747,6 @@ function openSermonSetup(enableAfter = false) {
   document.body.append(dlg);
 }
 
-// ---- Sermon screen ---------------------------------------------------------
-const sermonCards = new Map();
-let sermonStatusEl = null;
-
-function renderSermonView() {
-  const view = $('sermonView');
-  sermonCards.clear();
-  const bus = sermon.bus ? X32.STRIP_BY_ID[`bus${sermon.bus}`] : null;
-  const sw = el('button', { class: `switch big${sermon.on ? ' on' : ''}`, role: 'switch', 'aria-checked': String(sermon.on), title: 'Turn Sermon mode on or off' }, [el('span', { class: 'knobdot' })]);
-  sw.addEventListener('click', () => setSermonOn(!sermon.on));
-
-  const range = (label, key, min, max, step, fmt) => {
-    const input = el('input', { type: 'range', min, max, step, value: sermon[key] });
-    const out = el('output', { text: fmt(sermon[key]) });
-    input.addEventListener('input', () => {
-      sermon[key] = Number(input.value);
-      out.textContent = fmt(sermon[key]);
-      saveSermon();
-    });
-    return el('label', { class: 'slider' }, [el('span', { class: 'slider-label', text: label }), input, out]);
-  };
-  const speed = el('select', {}, Object.keys(SERMON_SPEEDS).map((k) => el('option', { value: k, text: `${k[0].toUpperCase()}${k.slice(1)} (${SERMON_SPEEDS[k]} dB/s)` })));
-  speed.value = sermon.speed;
-  speed.addEventListener('change', () => {
-    sermon.speed = speed.value;
-    saveSermon();
-  });
-  const learn = el('button', {
-    class: 'ghost',
-    text: 'Set target from current speech',
-    title: 'Use the average level of the mapped people who are speaking right now',
-    onclick: () => {
-      const levels = [...sermonLive.values()].map((l) => l.level).filter((l) => typeof l === 'number');
-      if (!levels.length) return toast('Nobody is speaking right now');
-      sermon.target = Math.round(levels.reduce((a, b) => a + b, 0) / levels.length);
-      saveSermon();
-      renderSermonView();
-    },
-  });
-
-  const modes = [
-    ['auto', 'Auto', 'Detect songs from the worship/band channels'],
-    ['speech', 'Speaking', 'Always level (ignore the band channels)'],
-    ['song', 'Song', 'Pause leveling; speech mics use your normal stream mix'],
-  ];
-  const modeSeg = el(
-    'div',
-    { class: 'segmented' },
-    modes.map(([m, label, title]) => el('button', { class: sermon.mode === m ? 'active' : '', text: label, title, onclick: () => setSermonMode(m) })),
-  );
-  sermonStatusEl = el('div', { class: 'sermon-status' });
-
-  const labels = roleLabels();
-  const cards = sermon.channels.map((id) => {
-    const s = srcStrip(id);
-    const levelBar = el('div', { class: 'sv-level-bar' });
-    const targetMark = el('div', { class: 'sv-target' });
-    const levelTxt = el('span', { class: 'sv-num' });
-    const corrBar = el('div', { class: 'sv-corr-bar' });
-    const corrTxt = el('span', { class: 'sv-num' });
-    const status = el('span', { class: 'sv-status' });
-    const pause = el('button', { class: `toggle${sermon.paused.includes(id) ? ' on' : ''}`, text: 'Pause', title: 'Stop leveling this person only' });
-    pause.addEventListener('click', () => {
-      sermon.paused = sermon.paused.includes(id) ? sermon.paused.filter((x) => x !== id) : [...sermon.paused, id];
-      pause.classList.toggle('on', sermon.paused.includes(id));
-      saveSermon();
-    });
-    const note = el('div', { class: 'sv-note' });
-    sermonCards.set(id, { levelBar, targetMark, levelTxt, corrBar, corrTxt, status, note });
-    return el('div', { class: 'sv-card' }, [
-      el('div', { class: 'sv-head' }, [
-        el('div', {}, [el('div', { class: 'sv-role', text: labels[id] }), el('div', { class: 'hint', text: `${s.defaultName} · ${nameOf(s)}` })]),
-        status,
-        pause,
-      ]),
-      el('div', { class: 'sv-row' }, [el('span', { class: 'slider-label', text: 'Speech' }), el('div', { class: 'sv-level' }, [levelBar, targetMark]), levelTxt]),
-      el('div', { class: 'sv-row' }, [el('span', { class: 'slider-label', text: 'Stream adj.' }), el('div', { class: 'sv-corr' }, [el('div', { class: 'sv-corr-zero' }), corrBar]), corrTxt]),
-      note,
-    ]);
-  });
-
-  const lim = sermon.limiter && sermon.limiter.bus === sermon.bus ? sermon.limiter : null;
-  const resume = sermonResumeAsk
-    ? el('div', { class: 'resume-banner' }, [
-        el('div', { text: 'Sermon mode was on when the app closed. Resume leveling, or turn it off and put your stream levels back?' }),
-        el('button', { class: 'primary', text: 'Resume', onclick: () => { sermonResumeAsk = false; renderSermonPill(); renderSermonView(); } }),
-        el('button', { class: 'ghost', text: 'Turn off & restore', onclick: () => setSermonOn(false) }),
-      ])
-    : null;
-
-  view.replaceChildren(
-    ...[
-      resume,
-      OutroCard(),
-      StreamCard(),
-      el('div', { class: 'sermon-head' }, [
-        sw,
-        el('div', {}, [
-          el('div', { class: 'sermon-title', text: sermon.on ? 'Speech leveling (Sermon mode) is on' : 'Speech leveling (Sermon mode) is off' }),
-          el('div', { class: 'hint', text: bus ? `Leveling speech on ${nameOf(bus)} only. Main mix, wedges, faders and other channels are untouched; nothing is muted.` : 'Choose the live stream bus and speech channels to start.' }),
-        ]),
-        el('button', { class: 'ghost', text: 'Setup…', onclick: () => openSermonSetup(false) }),
-      ]),
-      el('div', { class: 'sermon-modebar' }, [el('span', { class: 'switch-label', text: 'Right now:' }), modeSeg, sermonStatusEl]),
-      sermon.channels.length ? el('div', { class: 'sv-grid' }, cards) : el('div', { class: 'empty-note', text: 'No speech channels mapped yet. Click Setup…' }),
-      el('div', { class: 'section sermon-settings' }, [
-        el('div', { class: 'section-title', text: 'Leveling' }),
-        range('Target', 'target', -35, -6, 1, (v) => `${v} dBFS`),
-        learn,
-        range('Max boost', 'maxBoost', 0, 12, 1, (v) => `+${v} dB`),
-        range('Max cut', 'maxCut', 0, 12, 1, (v) => `-${v} dB`),
-        el('label', { class: 'select' }, [el('span', { class: 'slider-label', text: 'Speed' }), speed]),
-        BandGroupMeter(),
-      ]),
-    ].filter(Boolean),
-  );
-  refreshSermonView();
-}
-
-const levelPos = (db) => Math.max(0, Math.min(1, (db + 60) / 60));
-
-// Band group meter: the band's combined level against the song line.
-let bandEls = null;
-function BandGroupMeter() {
-  if (!sermon.music.length) {
-    bandEls = null;
-    return el('div', { class: 'band-meter-box' }, [
-      el('div', { class: 'switch-label', text: 'Song detection' }),
-      el('div', { class: 'hint', text: 'Map your band / instrument channels in Setup (step 2) so the app can tell songs from speaking.' }),
-    ]);
-  }
-  const bar = el('div', { class: 'band-bar' });
-  const line = el('div', { class: 'band-line' });
-  const readout = el('div', { class: 'hint' });
-  const slider = el('input', { type: 'range', min: -50, max: 0, step: 1, value: sermon.bandDb, class: 'band-slider' });
-  const out = el('output', { text: `${sermon.bandDb} dBFS` });
-  slider.addEventListener('input', () => {
-    sermon.bandDb = Number(slider.value);
-    out.textContent = `${sermon.bandDb} dBFS`;
-    saveSermon();
-    refreshBandMeter();
-  });
-  bandEls = { bar, line, readout };
-  return el('div', { class: 'band-meter-box' }, [
-    el('div', { class: 'switch-label', text: 'Song detection · band group' }),
-    el('div', { class: 'hint', text: 'A song is when your band group (all mapped instruments together) is above the line. Watch this during worship and during the sermon, then set the line between the two.' }),
-    el('div', { class: 'band-meter' }, [bar, line]),
-    el('label', { class: 'slider' }, [el('span', { class: 'slider-label', text: 'Song line' }), slider, out]),
-    readout,
-  ]);
-}
-function refreshBandMeter() {
-  if (!bandEls) return;
-  const live = connState === 'connected';
-  const lvl = live ? bandNow.level : -Infinity;
-  bandEls.bar.style.width = `${levelPos(lvl) * 100}%`;
-  bandEls.bar.classList.toggle('song', live && bandNow.song);
-  bandEls.line.style.left = `${levelPos(sermon.bandDb) * 100}%`;
-  bandEls.readout.textContent = !live
-    ? 'Not connected'
-    : `Band group now: ${lvl > -90 ? lvl.toFixed(0) + ' dBFS' : 'silent'} · ${bandNow.playing.length} of ${bandNow.total} instruments playing · ${bandNow.song ? 'SONG' : 'not a song'}`;
-}
-const SERMON_STATUS_TEXT = {
-  leveling: 'Leveling', holding: 'Holding', song: 'Song · normal mix', paused: 'Paused', manual: 'You’re moving it',
-  waiting: 'Waiting', 'send at -∞': 'Send at -∞', conflict: 'In a mix DCA',
-};
-function refreshSermonView() {
-  if (currentView !== 'sermon') return;
-  refreshStreamCard();
-  refreshOutroCard();
-  refreshBandMeter();
-  if (sermonStatusEl) {
-    let text;
-    if (!sermon.on) text = sermon.pendingRestore ? (connState === 'connected' ? 'Off · gliding back to your levels…' : 'Off · your levels will glide back when the console is reachable') : 'Off';
-    else if (sermonResumeAsk) text = 'Waiting for your answer above';
-    else if (connState !== 'connected') text = 'Not connected';
-    else if (!sameConsole()) text = 'Connected to a different console; not leveling';
-    else if (sermonStatus.song) text = sermon.mode === 'song' ? 'Song (manual): speech mics on your normal mix' : `Song detected (band group above the line, ${bandNow.playing.length} of ${bandNow.total} playing): speech mics on your normal mix`;
-    else if (sermonStatus.speakers > 1) text = `${sermonStatus.speakers} people talking: each aimed ${(10 * Math.log10(sermonStatus.speakers)).toFixed(0)} dB lower so together they stay even`;
-    else text = 'Speaking: leveling';
-    sermonStatusEl.textContent = text;
-    sermonStatusEl.classList.toggle('song', !!(sermon.on && sermonStatus.song));
-  }
-  for (const [id, c] of sermonCards) {
-    const live = sermonLive.get(id) || { level: null, status: 'holding' };
-    const t = tracks.get(id);
-    const nowDb = t && t.hist.length ? t.hist[t.hist.length - 1] : -Infinity;
-    c.levelBar.style.width = `${levelPos(nowDb) * 100}%`;
-    c.targetMark.style.left = `${levelPos(sermon.target) * 100}%`;
-    c.levelTxt.textContent = live.level === null ? '—' : `${live.level.toFixed(0)} dBFS`;
-    const corr = sermon.corr[id] || 0;
-    const span = Math.max(sermon.maxBoost, sermon.maxCut, 1);
-    c.corrBar.style.left = `${50 + Math.min(0, corr / span) * 50}%`;
-    c.corrBar.style.width = `${(Math.min(Math.abs(corr), span) / span) * 50}%`;
-    c.corrBar.classList.toggle('cut', corr < 0);
-    c.corrTxt.textContent = `${corr >= 0 ? '+' : ''}${corr.toFixed(1)} dB`;
-    let st = sermon.on && !sermonResumeAsk ? live.status : 'off';
-    if (st === 'off' && sermon.on && !sermonResumeAsk) st = 'off';
-    const label = st === 'off' ? (sermon.on && !sermonResumeAsk ? 'Muted / send off' : 'Off') : SERMON_STATUS_TEXT[st] || st;
-    c.status.textContent = st === 'conflict' ? `In mix DCA ${live.note}` : label;
-    c.status.title = st === 'conflict' ? 'This channel is in a mix DCA on the stream bus, so Sermon mode leaves it alone. Remove it from the mix DCA to level it.' : '';
-    c.status.className = `sv-status ${st.replace(/\W/g, '')}`;
-    const room = live.room;
-    const tight = sermon.on && typeof room === 'number' && room < sermon.maxBoost;
-    c.note.hidden = !tight;
-    if (tight) {
-      c.note.textContent = room <= 0.05
-        ? `No room to boost: this stream send is already at the fader's top (+${FADER_MAX_DB} dB). Lower this send and raise the stream bus fader instead.`
-        : `Only +${room.toFixed(1)} dB of boost room left: this stream send is at ${X32.fmtDb(FADER_MAX_DB - room)} dB (top is +${FADER_MAX_DB}). Lower this send a little and raise the stream bus fader to give it room.`;
-    }
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Live stream monitor and clip guard (stream bus = the bus chosen in Setup).
 //
@@ -3077,104 +2876,6 @@ function streamTick() {
   }
 }
 setInterval(streamTick, SAMPLE_MS);
-
-let streamEls = null;
-function StreamCard() {
-  const s = streamStrip();
-  if (!s) {
-    streamEls = null;
-    return el('div', { class: 'stream-card' }, [
-      el('div', { class: 'sermon-title', text: 'Live stream' }),
-      el('div', { class: 'hint', text: 'Choose which bus feeds your live stream to watch its level and protect it from clipping.' }),
-      el('button', { class: 'primary', text: 'Choose stream bus…', onclick: () => openSermonSetup(false) }),
-    ]);
-  }
-  const bar = el('div', { class: 'stream-bar' });
-  const loudMark = el('div', { class: 'stream-loud' });
-  const ceiling = el('div', { class: 'stream-ceiling', style: `left:${streamPos(GUARD_CEILING_DB) * 100}%`, title: 'Clip guard ceiling (−1 dBFS)' });
-  const nums = {
-    peak: el('div', { class: 'stream-num' }),
-    loud: el('div', { class: 'stream-num' }),
-    clips: el('div', { class: 'stream-num' }),
-  };
-  const balance = el('div', { class: 'stream-balance' });
-  const guardStatus = el('span', { class: 'hint' });
-  const sw = el('button', { class: `switch${guard.on ? ' on' : ''}`, role: 'switch', 'aria-checked': String(guard.on), title: 'Clip guard on/off' }, [el('span', { class: 'knobdot' })]);
-  sw.addEventListener('click', () => setGuardOn(!guard.on));
-  const lim = sermon.limiter && sermon.limiter.bus === sermon.bus ? sermon.limiter : null;
-  streamEls = { bar, loudMark, nums, balance, guardStatus };
-  const stat = (label, n) => el('div', { class: 'stream-stat' }, [el('div', { class: 'slider-label', text: label }), n]);
-  return el('div', { class: 'stream-card' }, [
-    el('div', { class: 'stream-head' }, [
-      el('div', {}, [el('div', { class: 'sermon-title', text: `Live stream · ${nameOf(s)}` }), el('div', { class: 'hint', text: `${s.defaultName} output` })]),
-      el('button', { class: 'ghost', text: 'Change bus…', onclick: () => openSermonSetup(false) }),
-    ]),
-    el('div', { class: 'stream-meter' }, [bar, loudMark, ceiling]),
-    el('div', { class: 'stream-scale' }, [-60, -40, -30, -20, -12, -6, -3, 0].map((d) => el('span', { style: `left:${streamPos(d) * 100}%`, text: String(d) }))),
-    el('div', { class: 'stream-stats' }, [stat('Peak now', nums.peak), stat('Level (3 s)', nums.loud), stat('Clips (10 min)', nums.clips)]),
-    balance,
-    el('div', { class: 'stream-protect' }, [
-      el('div', { class: 'switch-row' }, [
-        el('div', {}, [el('div', { class: 'switch-label', text: 'Clip guard' }), el('div', { class: 'hint', text: 'If the stream gets close to clipping, lower the stream bus fader 1 dB at a time (max 6 dB) and ease it back when calm.' })]),
-        sw,
-      ]),
-      guardStatus,
-      el('div', { class: 'switch-row' }, [
-        el('div', {}, [
-          el('div', { class: 'switch-label', text: `Limiter on ${nameOf(s)}: ${lim ? 'set' : 'not set'}` }),
-          el('div', { class: 'hint', text: 'Uses the X32’s own bus compressor to catch sudden peaks without making the stream quieter. Recommended.' }),
-        ]),
-        lim ? el('button', { class: 'ghost', text: 'Undo limiter', onclick: undoLimiter }) : el('button', { class: 'ghost', text: 'Set up limiter…', onclick: openLimiterDialog }),
-      ]),
-    ]),
-  ]);
-}
-
-const streamPos = (db) => {
-  if (!(db > -60)) return 0;
-  if (db >= 0) return 1;
-  return db > -20 ? 0.45 + ((db + 20) / 20) * 0.55 : ((db + 60) / 40) * 0.45;
-};
-const fmtDbfs = (d) => (d > -90 ? `${d.toFixed(1)} dBFS` : '—');
-
-function refreshStreamCard() {
-  if (!streamEls) return;
-  const { bar, loudMark, nums, balance, guardStatus } = streamEls;
-  const live = connState === 'connected';
-  bar.style.width = `${(live ? streamPos(stream.peak) : 0) * 100}%`;
-  bar.classList.toggle('hot', live && stream.peak >= GUARD_CEILING_DB);
-  loudMark.style.left = `${streamPos(stream.loud) * 100}%`;
-  loudMark.style.opacity = live && stream.loud > -60 ? 1 : 0;
-  nums.peak.textContent = live ? fmtDbfs(stream.peak) : '—';
-  nums.peak.classList.toggle('hot', live && stream.peak >= GUARD_CEILING_DB);
-  nums.loud.textContent = live ? fmtDbfs(stream.loud) : '—';
-  nums.clips.textContent = String(stream.clips.length);
-  nums.clips.classList.toggle('hot', stream.clips.length > 0);
-
-  const sp = powerMean(stream.speech);
-  const so = powerMean(stream.song);
-  let text;
-  let cls = '';
-  if (!sermon.channels.length) text = 'Map the speech mics (and band channels) in Setup to compare speech with songs.';
-  else if (stream.speech.length < 20 || stream.song.length < 20) text = `Speech vs songs: still listening (${Math.round(stream.speech.length / 2)} s of speech, ${Math.round(stream.song.length / 2)} s of songs so far).`;
-  else {
-    const diff = sp - so;
-    if (diff < -6) {
-      text = `Speech is ${(-diff).toFixed(0)} dB quieter than the songs on the stream, so people may struggle to hear. Turn on Sermon mode, or raise its Target.`;
-      cls = 'warn';
-    } else if (diff > 6) {
-      text = `Songs are ${diff.toFixed(0)} dB quieter than speech on the stream. Consider raising the band in the stream mix.`;
-      cls = 'warn';
-    } else text = `Speech and songs are balanced on the stream (within ${Math.max(1, Math.abs(diff)).toFixed(0)} dB). Speech ${sp.toFixed(0)} dBFS, songs ${so.toFixed(0)} dBFS (last 5 min).`;
-  }
-  balance.textContent = text;
-  balance.className = `stream-balance ${cls}`;
-
-  if (!guard.on) guardStatus.textContent = guard.pendingRestore ? (connState === 'connected' ? `Off · stream fader gliding back to your level (${guard.offset.toFixed(1)} dB to go)` : 'Off · the stream fader will glide back when the console is reachable') : 'Off';
-  else if (guard.host !== connHost) guardStatus.textContent = 'On, but connected to a different console: not acting';
-  else if (guard.offset < 0) guardStatus.textContent = `On · stream fader lowered ${(-guard.offset).toFixed(1)} dB to avoid clipping${guard.offset <= -GUARD_MAX_DB ? ' (maximum; consider setting the limiter or lowering levels)' : ''}`;
-  else guardStatus.textContent = 'On · stream fader at your level';
-}
 
 // ---------------------------------------------------------------------------
 // End of service (stream bus only): fade every input's send to the stream bus
@@ -3552,6 +3253,7 @@ function refreshOutroCard() {
   status.textContent = text;
 }
 
+$('recPill').addEventListener('click', () => showView('levels'));
 $('sermonPill').addEventListener('click', () => showView('sermon'));
 $('outroPill').addEventListener('click', () => showView('sermon'));
 renderSermonPill();
@@ -3560,7 +3262,7 @@ renderOutroPill();
 // ---------------------------------------------------------------------------
 // Views
 // ---------------------------------------------------------------------------
-const VIEWS = ['mixer', 'sends', 'sermon', 'fx', 'scenes'];
+const VIEWS = ['mixer', 'sends', 'sermon', 'fx', 'levels', 'scenes'];
 let currentView = 'mixer';
 
 function rerenderCurrent() {
@@ -3573,10 +3275,16 @@ function rerenderCurrent() {
   } else if (currentView === 'fx') renderFx();
   else if (currentView === 'scenes') renderScenes();
   else if (currentView === 'sermon') renderSermonView();
+  else if (currentView === 'levels') renderLevels();
 }
 
 function showView(name) {
   if (!VIEWS.includes(name)) name = 'mixer';
+  if (gang.on && name !== gang.view) {
+    gang.on = false;
+    gang.ids.clear();
+    document.body.classList.remove('ganging');
+  }
   currentView = name;
   for (const b of $('tabs').children) b.classList.toggle('active', b.dataset.view === name);
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== name;
@@ -3592,7 +3300,9 @@ function showView(name) {
     renderSends();
   } else sendScope.dispose();
   if (name === 'fx') renderFx();
-  else fxScope.dispose();
+  else disposeFx();
+  if (name === 'levels') renderLevels();
+  else levelsScope?.dispose();
   if (name === 'sermon') {
     if (sermon.bus) load(sermonPaths());
     renderSermonView();
@@ -3699,6 +3409,7 @@ document.body.classList.add(`platform-${window.x32.platform}`);
 
 (async function init() {
   for (const [p, v] of await window.x32.snapshot()) apply(p, v);
+  initRecorder();
   showView(store.getItem('view') || 'mixer');
   const st = await window.x32.status();
   const host = store.getItem('host');

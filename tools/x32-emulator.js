@@ -6,6 +6,7 @@
 const dgram = require('node:dgram');
 const osc = require('../src/main/osc');
 const X32 = require('../src/shared/x32');
+const X32FX = require('../src/shared/x32fx');
 
 function defaults() {
   const st = new Map();
@@ -42,9 +43,16 @@ function defaults() {
     st.set(X32.headampPath(i, 'phantom'), 0);
   }
   for (let n = 1; n <= X32.FX_SLOTS; n++) {
-    st.set(X32.fxTypePath(n), [0, 10, 13, 5, 28, 28, 28, 28][n - 1]);
-    for (let i = 1; i <= X32.FX_PARAMS; i++) st.set(X32.fxParPath(n, i), 0.5);
+    setFxType(st, n, [0, 10, 13, 5, 1, 17, 0, 6][n - 1]);
+    if (n <= 4) for (const side of ['l', 'r']) st.set(X32.fxSourcePath(n, side), 12 + n);
   }
+  for (const s of X32.ALL_STRIPS) for (const p of X32.insertPaths(s) || []) st.set(p, 0);
+  st.set('/ch/09/insert/on', 1);
+  st.set('/ch/09/insert/sel', 11); // FX 6 left
+  st.set(X32.RTA_SOURCE_PATH, 70);
+  for (let d = 1; d <= 2; d++) for (let c = 1; c <= 4; c++) st.set(`/ch/${X32.pad2(c + (d - 1) * 8)}/grp/dca`, 1 << (d - 1));
+  st.set('/dca/1/config/name', 'Drums');
+  st.set('/dca/2/config/name', 'Vocals');
   st.set('/ch/01/eq/1/type', 0);
   st.set('/ch/01/eq/1/f', 0.12);
   st.set('/ch/01/eq/2/g', 0.75);
@@ -67,6 +75,16 @@ function defaults() {
   return st;
 }
 
+// Loading an effect gives it that effect's own starting values.
+function setFxType(st, slot, type) {
+  st.set(X32.fxTypePath(slot), type);
+  const def = X32FX.defOf(slot, type);
+  for (let i = 1; i <= 64; i++) {
+    const p = def && def.params[i - 1];
+    st.set(X32.fxParPath(slot, i), p && X32FX.isInt(p) ? (p.label === 'Active' ? 1 : 0) : 0.5);
+  }
+}
+
 function startEmulator(port = 10023, { quiet = false } = {}) {
   const state = defaults();
   const scenes = new Map([[0, snapshotParams(state)]]);
@@ -77,7 +95,7 @@ function startEmulator(port = 10023, { quiet = false } = {}) {
   const log = (...a) => quiet || console.log(...a);
   const key = (r) => `${r.address}:${r.port}`;
   const reply = (r, address, args) => sock.send(osc.encode(address, args), r.port, r.address);
-  const typed = (p, v) => ({ type: X32.typeOf(p), value: v });
+  const typed = (p, v) => ({ type: X32FX.wireType(p, (x) => state.get(x)) || X32.typeOf(p), value: v });
 
   function push(path, value, except) {
     const now = Date.now();
@@ -119,6 +137,9 @@ function startEmulator(port = 10023, { quiet = false } = {}) {
         else forced.set(id, mode);
         return;
       }
+      case '/-action/setrtasrc':
+        state.set(X32.RTA_SOURCE_PATH, args[0] | 0);
+        return push(X32.RTA_SOURCE_PATH, args[0] | 0);
       case '/-action/clearsolo': {
         for (const s of X32.ALL_STRIPS) {
           if (state.get(s.solo)) {
@@ -167,6 +188,8 @@ function startEmulator(port = 10023, { quiet = false } = {}) {
     }
     if (!state.has(address)) return;
     if (args.length === 0) return reply(r, address, [typed(address, state.get(address))]);
+    const fxType = /^\/fx\/(\d)\/type$/.exec(address);
+    if (fxType) setFxType(state, Number(fxType[1]), args[0]);
     state.set(address, args[0]);
     push(address, args[0], key(r));
     if (address.startsWith('/-stat/solosw/')) {
@@ -222,6 +245,11 @@ function startEmulator(port = 10023, { quiet = false } = {}) {
     for (const [k, sub] of meterSubs) {
       if (sub.until < now) {
         meterSubs.delete(k);
+        continue;
+      }
+      if (sub.path === `/meters/${X32.RTA_BANK}`) {
+        const rta = X32.RTA_BANDS.map((_, i) => -34 - i * 0.25 + 9 * Math.sin(t * 2 + i * 0.35) + (Math.abs(i - 45) < 3 ? 12 : 0));
+        reply(sub.rinfo, sub.path, [{ type: 'b', value: osc.encodeRtaBlob(rta) }]);
         continue;
       }
       const values = banks[sub.path];

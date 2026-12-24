@@ -125,8 +125,22 @@ function encodeMeterBlob(values) {
   return b;
 }
 
+// Spectrum blob: an int32 count of 32-bit words, then little-endian int16 pairs
+// holding dB × 256 (-128..0).
+function decodeRtaBlob(blob) {
+  const n = Math.max(0, Math.floor((blob.length - 4) / 2));
+  return Array.from({ length: Math.min(n, 100) }, (_, i) => blob.readInt16LE(4 + i * 2) / 256);
+}
+
+function encodeRtaBlob(values) {
+  const b = Buffer.alloc(4 + values.length * 2);
+  b.writeInt32LE(values.length / 2, 0);
+  values.forEach((v, i) => b.writeInt16LE(Math.round(Math.max(-128, Math.min(0, v)) * 256), 4 + i * 2));
+  return b;
+}
+
 const int = (value) => ({ type: 'i', value });
 const float = (value) => ({ type: 'f', value });
 const str = (value) => ({ type: 's', value });
 
-module.exports = { encode, decode, decodeMeterBlob, encodeMeterBlob, int, float, str };
+module.exports = { encode, decode, decodeMeterBlob, encodeMeterBlob, decodeRtaBlob, encodeRtaBlob, int, float, str };

@@ -1,6 +1,6 @@
 <!-- familiar-state-schema: 1.0 -->
-<!-- revision: 2 -->
-<!-- last-updated: 2026-12-14 -->
+<!-- revision: 3 -->
+<!-- last-updated: 2026-12-24 -->
 # Status Log — X32 Mixer
 
 ## [2026-12-14] kickoff | Project record created from the build conversation
@@ -17,3 +17,9 @@ Folder `familiar/`; open a session at the repository root or in that folder.
 
 ## [2026-12-14] progress | Handover for another agent
 Added the request history, the working method, and the End of service app test (`npm run test:e2e`).
+
+## [2026-12-24] progress | EQ panel fits, click to close
+The channel panel fits without scrolling, the window opens no larger than the screen, and clicking an open channel closes it. Comparison with Mixing Station written from its public manual only; its licence forbids reverse engineering.
+
+## [2026-12-24] progress | FX panels, clearer Live stream, recorder, mixing tools
+Fit 32 gives every strip the same width (the pinned DCAs had been left out on purpose earlier; the user now wants them equal). Effects have named controls; slots 5-8 had been read with the list for slots 1-4 and showed wrong names, now fixed. Live stream screen rebuilt around one plain answer and three switches; the automation itself is unchanged. New: level recorder (off by default), Levels tab, presets, mix copy and save, move together, spill, live spectrum. Checked on the emulator only.
