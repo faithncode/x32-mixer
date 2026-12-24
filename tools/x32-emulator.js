@@ -239,7 +239,8 @@ function startEmulator(port = 10023, { quiet = false } = {}) {
       '/meters/2': Array.from({ length: 49 }, (_, i) =>
         i < 16 ? lvl(X32.STRIP_BY_ID[`bus${i + 1}`], i)
           : i === 22 || i === 23 ? lvl(X32.STRIP_BY_ID.main1, i)
-            : i === 24 ? lvl(X32.STRIP_BY_ID.mono1, i) : 0,
+            : i === 24 ? lvl(X32.STRIP_BY_ID.mono1, i)
+              : i >= 25 && i < 41 ? gr(X32.STRIP_BY_ID[`bus${i - 24}`], 'dyn', i) : i > 24 ? 1 : 0,
       ),
     };
     for (const [k, sub] of meterSubs) {

@@ -1,4 +1,4 @@
-/* global X32, state, store, el, $, connState, connHost, known, sermon, sermonLive, sermonStatus, sermonResumeAsk:writable, saveSermon, setSermonOn, setSermonMode, openSermonSetup, renderSermonPill, sameConsole, srcStrip, nameOf, roleLabels, tracks, bandNow, stream, streamStrip, powerMean, guard, setGuardOn, openLimiterDialog, undoLimiter, OutroCard, refreshOutroCard, outroActive, currentView, toast, prepCanvas, SERMON_SPEEDS, FADER_MAX_DB, GUARD_CEILING_DB, GUARD_MAX_DB */
+/* global X32, state, store, el, $, connState, connHost, known, sermon, sermonLive, sermonStatus, sermonResumeAsk:writable, saveSermon, setSermonOn, setSermonMode, openSermonSetup, renderSermonPill, sameConsole, srcStrip, nameOf, roleLabels, tracks, bandNow, stream, streamStrip, powerMean, guard, setGuardOn, openLimiterDialog, undoLimiter, BoostCard, refreshBoost, OutroCard, refreshOutroCard, outroActive, currentView, toast, prepCanvas, SERMON_SPEEDS, FADER_MAX_DB, GUARD_CEILING_DB, GUARD_MAX_DB */
 'use strict';
 // ---------------------------------------------------------------------------
 // Live stream screen. Answers three questions, top to bottom: how does the
@@ -73,7 +73,7 @@ function renderSermonView() {
   parts.push(LiveNowCard(s));
   if (!sermon.channels.length || !sermon.music.length) parts.push(LiveSetupSteps());
   parts.push(LiveHelpers(s));
-  if (sermon.channels.length) parts.push(LiveVoices());
+  if (sermon.channels.length) parts.push(BoostCard(), LiveVoices());
   if (!outroActive()) parts.push(OutroCard());
   parts.push(LiveFineTune());
   view.replaceChildren(...parts.filter(Boolean));
@@ -304,6 +304,7 @@ function refreshSermonView() {
   if (currentView !== 'sermon') return;
   refreshOutroCard();
   refreshBandMeter();
+  refreshBoost();
   const e = liveEls;
   if (!e) return;
   const live = connState === 'connected';
@@ -354,7 +355,7 @@ function refreshSermonView() {
     const st = sermonLive.get(id);
     const tight = sermon.on && st && typeof st.room === 'number' && st.room < sermon.maxBoost;
     r.note.hidden = !tight;
-    if (tight) r.note.textContent = `Can only go up ${Math.max(0, st.room).toFixed(0)} dB more: this mic’s stream level is near the top (+${FADER_MAX_DB}). Lower it a little and raise the stream bus fader.`;
+    if (tight) r.note.textContent = `Can only go up ${Math.max(0, st.room).toFixed(0)} dB more: this mic’s stream level is near the top (+${FADER_MAX_DB}). “Is speaking loud enough” above can use the stream fader instead.`;
   }
 }
 

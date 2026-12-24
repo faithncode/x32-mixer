@@ -1,4 +1,4 @@
-/* global X32, EQMath, gang, gangFader, gangSwitch, gangHas, toggleGang, GangButton, spill, spillDca, spillMix, spillMembers, openChannelPresets, openMixTools, spectrumOn, rtaFollow, drawSpectrum, renderFx, disposeFx, renderLevels, levelsScope, initRecorder, renderSermonView, refreshSermonView */
+/* global X32, EQMath, DynGraph, gang, gangFader, gangSwitch, gangHas, toggleGang, GangButton, spill, spillDca, spillMix, spillMembers, openChannelPresets, openMixTools, spectrumOn, rtaFollow, drawSpectrum, renderFx, disposeFx, renderLevels, levelsScope, initRecorder, renderSermonView, refreshSermonView */
 'use strict';
 
 // ---------------------------------------------------------------------------
@@ -1106,6 +1106,7 @@ function renderDetail(id) {
       break;
     case 'gate':
       body.append(
+        DynGraph(detailScope, s, 'gate'),
         el('div', { class: 'section-row' }, [
           section([Toggle(detailScope, `${p}/gate/on`, 'GATE'), Select(detailScope, `${p}/gate/mode`, X32.ENUMS.gateMode)], [
             Knob(detailScope, `${p}/gate/thr`, 'gateThr', { def: 0 }),
@@ -1114,12 +1115,12 @@ function renderDetail(id) {
             Knob(detailScope, `${p}/gate/hold`, 'hold'),
             Knob(detailScope, `${p}/gate/release`, 'release'),
           ]),
-          s.kind === 'ch' ? GainReduction(detailScope, 32 + s.n - 1, 'Gate') : null,
         ]),
       );
       break;
     case 'dyn':
       body.append(
+        DynGraph(detailScope, s, 'dyn'),
         el('div', { class: 'section-row' }, [
           section(
             [Toggle(detailScope, `${p}/dyn/on`, 'COMP'), Select(detailScope, `${p}/dyn/mode`, X32.ENUMS.dynMode), Select(detailScope, `${p}/dyn/det`, X32.ENUMS.dynDet), Select(detailScope, `${p}/dyn/env`, X32.ENUMS.dynEnv), Toggle(detailScope, `${p}/dyn/auto`, 'AUTO')],
@@ -1134,7 +1135,6 @@ function renderDetail(id) {
               Knob(detailScope, `${p}/dyn/mix`, 'mix', { def: 1 }),
             ],
           ),
-          s.kind === 'ch' ? GainReduction(detailScope, 64 + s.n - 1, 'Comp') : null,
         ]),
       );
       break;
@@ -1240,18 +1240,6 @@ function RatioKnob(scope, path) {
   return Knob(scope, path, 'ratioKnob', { def: 5 / (n - 1), steps: n });
 }
 
-// /meters/1 gain reduction (1.0 = no reduction).
-function GainReduction(scope, index, label) {
-  const bar = el('div', { class: 'gr-bar' });
-  const out = el('span', { class: 'gr-val' });
-  onFrame(scope, () => {
-    const v = meterValues[1][index];
-    const db = typeof v === 'number' && v > 0 ? Math.min(0, 20 * Math.log10(v)) : 0;
-    bar.style.height = `${Math.min(100, (-db / 30) * 100)}%`;
-    out.textContent = db.toFixed(1);
-  });
-  return el('div', { class: 'section gr' }, [el('div', { class: 'section-title', text: `${label} GR` }), el('div', { class: 'gr-track' }, [bar]), out]);
-}
 
 // ---------------------------------------------------------------------------
 // EQ editor: response curve with draggable band handles + per-band knobs.

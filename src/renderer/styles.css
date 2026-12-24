@@ -404,10 +404,6 @@ body.pulling, body.pulling * { cursor: grabbing !important; }
 .toggle-col .toggle { padding: 5px 12px; }
 .toggle.phantom.on { background: var(--mute); color: #fff; }
 
-.gr { align-items: center; min-width: 70px; }
-.gr-track { width: 14px; flex: 1; min-height: 120px; background: #08090b; border-radius: 3px; overflow: hidden; display: flex; align-items: flex-start; }
-.gr-bar { width: 100%; height: 0; background: var(--sel); }
-.gr-val { font-variant-numeric: tabular-nums; font-size: 11px; }
 
 .slider { display: grid; grid-template-columns: auto 1fr 64px; align-items: center; gap: 8px; }
 .slider-label { color: var(--muted); font-size: 11px; }
@@ -711,3 +707,23 @@ body.ganging .strip-head { cursor: copy; }
 .rec-table td.none { color: var(--dim); }
 .rec-table td.clip { color: #ff6467; font-weight: 700; }
 .rec-table tr.stream { font-weight: 700; background: var(--panel-2); }
+
+/* ---------- Compressor and gate pictures ---------- */
+.dyn-view { flex: 1 0 130px; min-height: 130px; max-height: 260px; display: flex; gap: 10px; }
+.dyn-view canvas { background: #0b0c0e; border: 1px solid var(--line); border-radius: 6px; cursor: grab; touch-action: none; }
+.dyn-curve { height: 100%; aspect-ratio: 1.25; flex: none; }
+.dyn-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.dyn-roll { flex: 1; min-height: 0; width: 100%; }
+.dyn-foot { display: flex; align-items: center; gap: 14px; font-size: 11px; color: var(--muted); }
+.dyn-say { font-size: 13px; font-weight: 600; color: var(--text); margin-right: auto; }
+.dyn-say.busy { color: #ff9a6b; }
+
+/* ---------- Speech loudness ---------- */
+.boost-chain { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; }
+.boost-box { flex: 1 1 96px; background: var(--panel-2); border-radius: 6px; padding: 7px 10px; display: flex; flex-direction: column; gap: 1px; }
+.boost-box strong { font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.boost-box input { width: 100%; }
+.boost-arrow { align-self: center; color: var(--muted); font-size: 16px; }
+.boost-foot { display: flex; align-items: center; gap: 8px; }
+.boost-words { flex: 1; font-weight: 600; }
+.boost-foot [hidden] { display: none; }

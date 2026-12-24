@@ -129,6 +129,40 @@ app.on('browser-window-created', (_e, w) => {
       check(rec.n === 1 && rec.d.points.length >= 5 && rec.d.points.length <= 8, `one row a second (${rec.d.points.length} rows in 6.7 s)`);
       check(rec.d.parts.map((p) => p.name).filter(Boolean).join() === 'Worship,Sermon', 'parts are kept apart');
       check(!(await js(`return recStatus.on`)), 'recorder stopped');
+
+      // Compressor and gate pictures: dragging sets the threshold on the console.
+      for (const kind of ['dyn', 'gate']) {
+        await js(`showView('mixer'); setParam('/ch/01/${kind}/on',1); setParam('/ch/01/${kind}/thr',0.5); detailTab='${kind}'; if (selectedId!=='ch1') select('ch1','${kind}'); else renderDetail('ch1');`);
+        await pause(900);
+        const painted = await js(`return [...document.querySelectorAll('.dyn-view canvas')].map(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data; let n=0; for(let i=3;i<d.length;i+=4) if(d[i]) n++; return n;})`);
+        check(painted.length === 2 && painted.every((n) => n > 200), `${kind} pictures are drawn (${painted})`);
+        await js(`const c=document.querySelector('.dyn-curve'), r=c.getBoundingClientRect(); const f=(t,o,x)=>o.dispatchEvent(new PointerEvent(t,{bubbles:true,button:0,pointerId:7,clientX:x,clientY:r.top+20})); f('pointerdown',c,r.left+r.width/2); f('pointermove',window,r.left+r.width*0.75); f('pointerup',window,r.left+r.width*0.75)`);
+        const [thr] = await ask(`/ch/01/${kind}/thr`);
+        check(near(thr, 0.75, 0.02), `${kind} threshold follows the drag (${thr})`);
+      }
+
+      // Speech loudness: stream fader first, nothing else touched, Undo puts it back.
+      const db = (v) => js(`return X32.faderToDb(${v})`);
+      await js(`Object.assign(sermon,{bus:5,channels:['ch1'],music:[],mode:'speech',on:false,speechGoal:-12}); await loadAll([...sermonPaths(),'/bus/05/mix/fader']); await new Promise(r=>setTimeout(r,400)); setParam('/ch/01/mix/on',1); setParam('/ch/01/mix/fader',0.75); setParam('/bus/05/mix/on',1); setParam('/bus/05/mix/fader',X32.dbToFader(-25)); setParam(sermonOnPath('ch1'),1); setParam(sermonSend('ch1'),0.75); showView('sermon')`);
+      const kept = ['/headamp/000/gain', '/ch/01/mix/fader', lv(1, 5)];
+      const was = await ask(...kept);
+      await pause(6500);
+      const plan = await js(`const n=boostNow(); return n && n.plan`);
+      check(plan && plan.faderAdd > 1 && !Object.keys(plan.sendAdds).length, `plan uses the stream fader first (${JSON.stringify(plan)})`);
+      await click('.boost-foot button', 'Raise it');
+      await pause(1200); // it reads the console first
+      const [still] = await ask('/bus/05/mix/fader');
+      check(near(await db(still), -25, 0.3), 'nothing moves before the answer');
+      const want = await js(`return boostNow().plan.faderAdd`);
+      await click('.modal button', 'Raise it');
+      for (let i = 0; i < 60 && (i < 3 || await js(`return Boolean(boostRun)`)); i++) await pause(250);
+      const up = await db((await ask('/bus/05/mix/fader'))[0]);
+      check(up > -24 && up <= -25 + want + 2, `stream fader raised (${up.toFixed(1)} dB, planned about ${(-25 + want).toFixed(1)})`);
+      const now = await ask(...kept);
+      check(JSON.stringify(now) === JSON.stringify(was), `gain, room fader and send unchanged (${now})`);
+      await click('.boost-foot button', 'Undo');
+      for (let i = 0; i < 60 && (i < 3 || await js(`return Boolean(boostRun)`)); i++) await pause(250);
+      check(near(await db((await ask('/bus/05/mix/fader'))[0]), -25, 0.3), 'Undo puts the stream fader back');
     } catch (e) { problems.push(e.message); console.log(e.stack); }
     console.log(problems.length ? `FAIL features: ${problems.join('; ')}` : 'PASS features');
     app.exit(problems.length ? 1 : 0);

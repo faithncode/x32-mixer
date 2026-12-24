@@ -7,6 +7,7 @@ _As of: 2026-12-24_   |   **Lifecycle:** active   |   **Status: Unknown** — no
 - **Current phase:** in use and being improved from feedback; latest release tag v0.2.7.
 - **Current work:**
   - v0.2.7: equal strip sizes in Fit 32, FX panels, clearer Live stream screen, level recorder, presets, mix copy, move together, spill, spectrum — next: user tries it on Windows and the console
+  - Unreleased: compressor and gate pictures with a draggable threshold; speech loudness helper on Live stream (gain knob stays put; stream fader first, then sends, up to +10; moves only on a click, with Undo)
 - **Next milestone(s):** none dated
 - **Open items / actions:** see `4-Trackers/tasks.md`
 - **Risks / issues:** tested only against the emulator by the agent; real-console behaviour is unconfirmed — ask the user what they see.
