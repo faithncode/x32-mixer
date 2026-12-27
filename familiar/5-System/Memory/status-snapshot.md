@@ -4,13 +4,13 @@
 # Status Snapshot — X32 Mixer
 _As of: 2026-12-24_   |   **Lifecycle:** active   |   **Status: Unknown** — not yet confirmed
 
-- **Current phase:** in use and being improved from feedback; latest release tag v0.2.8.
+- **Current phase:** in use and being improved from feedback; latest release tag v0.2.9.
 - **Current work:**
   - v0.2.7: equal strip sizes in Fit 32, FX panels, clearer Live stream screen, level recorder, presets, mix copy, move together, spill, spectrum — next: user tries it on Windows and the console
   - v0.2.8: compressor and gate pictures with a draggable threshold; speech loudness helper on Live stream (gain knob stays put; stream fader first, then sends, up to +10; moves only on a click, with Undo)
   - v0.2.8: Bus levels page (each wedge or bus against its own worship and sermon target; no notifications; faders move only on a click). One features run failed its Bus levels checks once and passed the next six; cause not found, the check now logs the connection state
-  - Unreleased: Keep voices even works on mics that are in mix DCAs (it used to skip them, so with every mic in a DCA it did nothing); clearer messages; “Too quiet” follows the speaking goal
-  - Unreleased: new fader strips (gain readout, solid color names, ON/MUTE on top, compressor picture, long faders with scale and wide meters). Gain is read-only on the strip on purpose: it changes the room
+  - v0.2.9: Keep voices even works on mics that are in mix DCAs (it used to skip them, so with every mic in a DCA it did nothing); clearer messages; “Too quiet” follows the speaking goal
+  - v0.2.9: new fader strips (gain readout, solid color names, ON/MUTE on top, compressor picture, long faders with scale and wide meters). Gain is read-only on the strip on purpose: it changes the room
 - **Next milestone(s):** none dated
 - **Open items / actions:** see `4-Trackers/tasks.md`
 - **Risks / issues:** tested only against the emulator by the agent; real-console behaviour is unconfirmed — ask the user what they see.
