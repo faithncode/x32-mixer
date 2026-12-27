@@ -361,7 +361,7 @@ const FADER_TICKS = [10, 5, 0, -5, -10, -20, -30, -50];
 function Fader(scope, path) {
   const cap = el('div', { class: 'fader-cap' });
   const scale = el('div', { class: 'fader-scale' }, [
-    ...FADER_TICKS.map((db) => el('span', { class: db === 0 ? 'zero' : '', style: `--y:${X32.dbToFader(db)}`, text: db > 0 ? `+${db}` : String(db) })),
+    ...FADER_TICKS.map((db) => el('span', { class: db === 0 ? 'zero' : '', style: `--y:${X32.dbToFader(db)}`, text: String(db) })),
     el('span', { style: '--y:0', text: '∞' }),
   ]);
   const track = el('div', { class: 'fader-track' }, [el('div', { class: 'fader-slot' }), cap]);
@@ -571,10 +571,17 @@ function Select(scope, path, options, label) {
   return el('label', { class: 'select' }, [label ? el('span', { class: 'slider-label', text: label }) : null, s]);
 }
 
+// The longest word sets the text size, so names shrink instead of splitting.
+function showName(span, name) {
+  span.textContent = name;
+  span.style.setProperty('--len', Math.max(4, ...name.split(/[\s-]+/).map((w) => w.length)));
+  return span;
+}
+
 function NameLabel(scope, s) {
   const span = el('span', { class: 'strip-name', title: 'Double-click to rename' });
   scope.watch(s.name, () => {
-    span.textContent = nameOf(s);
+    showName(span, nameOf(s));
   });
   span.addEventListener('dblclick', (e) => {
     e.stopPropagation();
@@ -758,19 +765,122 @@ function DynBadges(scope, s) {
   if (s.kind === 'ch') items.push(Toggle(scope, `${s.prefix}/preamp/hpon`, 'LC', { cls: 'badge', title: 'Low cut' }));
   if (s.caps.gate) items.push(Toggle(scope, `${s.prefix}/gate/on`, 'G', { cls: 'badge', title: 'Gate' }));
   if (s.caps.dyn) items.push(Toggle(scope, `${s.prefix}/dyn/on`, 'C', { cls: 'badge', title: 'Compressor' }));
-  const row = el('div', { class: 'strip-badges' }, items);
-  if (s.kind === 'ch') {
-    const gr = el('div', { class: 'gr-mini' }, [el('div', { class: 'gr-mini-bar' })]);
-    const bar = gr.firstChild;
-    const idx = 64 + s.n - 1;
-    onFrame(scope, () => {
-      const v = meterValues[1][idx];
-      const db = typeof v === 'number' && v > 0 ? Math.min(0, 20 * Math.log10(v)) : 0;
-      bar.style.width = `${Math.min(100, (-db / 20) * 100)}%`;
+  return el('div', { class: 'strip-badges' }, items);
+}
+
+// Everything a strip shows, loaded when it comes on screen.
+const DYN_THUMB_KEYS = ['thr', 'ratio', 'knee', 'mgain', 'mode'];
+const stripPaths = (s) => [
+  ...X32.stripViewPaths(s),
+  ...(s.caps.dyn ? DYN_THUMB_KEYS.map((k) => `${s.prefix}/dyn/${k}`) : []),
+  ...(X32.haIndexPath(s) ? [X32.haIndexPath(s)] : []),
+];
+
+function LevelText(scope, path) {
+  const out = el('div', { class: 'strip-db' });
+  scope.watch(path, (v) => {
+    out.textContent = typeof v === 'number' ? X32.fmtDb(X32.faderToDb(v)) : '—';
+  });
+  return out;
+}
+
+// The preamp gain, to look at only: it sets the room's level too, so it must not
+// move by a slip of the mouse here. A click opens the panel that changes it.
+function GainRow(scope, s) {
+  const text = el('span', { text: '—' });
+  const row = el('div', { class: 'strip-gain', title: 'Preamp gain · click to open it' }, [text, el('div', { class: 'gain-bar' }, [el('div', { class: 'gain-fill' })])]);
+  row.addEventListener('click', () => toggleSelect(s.id, 'input'));
+  let inner = makeScope();
+  scope.add(() => inner.dispose());
+  scope.watch(X32.haIndexPath(s), (idx) => {
+    inner.dispose();
+    inner = makeScope();
+    text.textContent = '—';
+    row.style.setProperty('--v', 0);
+    if (typeof idx !== 'number' || idx < 0) return; // not fed by a preamp
+    const path = X32.headampPath(idx, 'gain');
+    if (!state.has(path)) load([path]);
+    inner.watch(path, (v) => {
+      if (typeof v !== 'number') return;
+      text.textContent = X32.fmtDb(X32.PARAMS.headamp.map.toUnit(v));
+      row.style.setProperty('--v', v);
     });
-    return el('div', {}, [row, gr]);
-  }
+  });
   return row;
+}
+
+// Small compressor curve: filled when it is on, with an orange bar from the top
+// for how far it is turning down right now.
+function DynThumb(scope, s, onClick) {
+  const p = `${s.prefix}/dyn`;
+  const canvas = el('canvas');
+  const gr = el('div', { class: 'dyn-thumb-gr' });
+  const box = el('div', { class: 'dyn-thumb', title: 'Compressor · click to edit' }, [canvas, gr]);
+  let dirty = true;
+  scope.watchAll([`${p}/on`, ...DYN_THUMB_KEYS.map((k) => `${p}/${k}`)], () => {
+    dirty = true;
+  });
+  const slot = dynReductionSlot(s, 'dyn');
+  let shown = 0;
+  onFrame(scope, () => {
+    const on = state.get(`${p}/on`) === 1;
+    const g = slot ? meterValues[slot[0]][slot[1]] : 1;
+    const down = on && g > 0 && g < 1 ? Math.min(1, (-20 * Math.log10(g)) / 20) : 0;
+    if (Math.abs(down - shown) > 0.01 || (!down && shown)) {
+      shown = down;
+      gr.style.transform = `scaleY(${down})`;
+    }
+    if (!dirty) return;
+    const c = prepCanvas(canvas);
+    if (!c) return;
+    dirty = false;
+    const { ctx, w, h } = c;
+    const unit = (k, role, d) => (known(`${p}/${k}`) ? X32.PARAMS[role].map.toUnit(state.get(`${p}/${k}`)) : d);
+    const o = { thr: unit('thr', 'dynThr', 0), ratio: X32.RATIO_VALUES[state.get(`${p}/ratio`) ?? 0], knee: unit('knee', 'knee', 0), mgain: unit('mgain', 'mgain', 0), expand: state.get(`${p}/mode`) === 1 };
+    const y = (db) => h - 1 - (Math.max(-60, Math.min(0, db)) / 60 + 1) * (h - 2);
+    ctx.beginPath();
+    for (let x = 0; x <= w; x++) {
+      const at = y(LevelMath.compOut(-60 + (x / w) * 60, o));
+      if (x) ctx.lineTo(x, at);
+      else ctx.moveTo(x, at);
+    }
+    ctx.strokeStyle = on ? '#d9c84a' : '#6d6a4a';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+    if (on) {
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(190,170,50,0.42)';
+      ctx.fill();
+    }
+  });
+  const ro = new ResizeObserver(() => {
+    dirty = true;
+  });
+  ro.observe(canvas);
+  scope.add(() => ro.disconnect());
+  box.addEventListener('click', onClick);
+  return box;
+}
+
+// The one place that decides what goes where in a strip, so channel, bus, main
+// and mix DCA strips always line up. A missing part leaves an empty space.
+function StripFrame(cls, { gain, head, mute, tag, eq, dyn, note, badges, pan, db, meter, fader, buttons, label, title }) {
+  return el('div', { class: `strip ${cls}`, title }, [
+    gain || el('div', { class: 'strip-gain none' }),
+    head,
+    mute,
+    tag,
+    eq || el('div', { class: 'strip-thumb empty', text: note }),
+    dyn || el('div', { class: 'dyn-thumb none' }),
+    badges || el('div', { class: 'strip-badges' }),
+    pan || el('div', { class: 'pan pan-none' }),
+    db,
+    el('div', { class: 'strip-body' }, [fader, meter]),
+    el('div', { class: 'btn-row' }, buttons),
+    el('div', { class: 'strip-num', text: label }),
+  ]);
 }
 
 /**
@@ -782,13 +892,8 @@ function Strip(scope, s, mode = {}) {
   const isDca = s.kind === 'dca';
   const selectable = !isDca;
   const nameEl = NameLabel(scope, s);
-  const head = el('div', { class: 'strip-head', title: 'Click to open or close · right-click for rename, color, copy/paste' }, [el('span', { class: 'strip-num', text: s.shortLabel }), nameEl]);
+  const head = el('div', { class: 'strip-head', title: 'Click to open or close · right-click for rename, color, copy/paste' }, [nameEl]);
   head.addEventListener('contextmenu', (e) => stripMenu(e, s, nameEl));
-  scope.watch(s.color, (c) => {
-    const ci = c | 0;
-    head.style.setProperty('--strip-color', X32.colorOf(ci));
-    head.classList.toggle('inverted', ci >= 8);
-  });
 
   const meter =
     s.kind === 'main'
@@ -798,18 +903,9 @@ function Strip(scope, s, mode = {}) {
         : el('div', { class: 'meter meter-none' });
 
   const panPath = mode.sendTo ? mode.pan : s.pan;
-  const pan = panPath ? PanBar(scope, panPath) : el('div', { class: 'pan pan-none' });
 
-  const dbOut = el('div', { class: 'strip-db' });
-  scope.watch(faderPath, (v) => {
-    dbOut.textContent = typeof v === 'number' ? X32.fmtDb(X32.faderToDb(v)) : '—';
-  });
-
-  const thumb = s.caps.eqBands ? EqThumb(scope, s, () => toggleSelect(s.id, 'eq')) : el('div', { class: 'strip-thumb empty', text: isDca ? 'DCA' : '' });
-  const badges = s.caps.dca ? el('div', { class: 'strip-badges' }) : DynBadges(scope, s);
-
-  // In a monitor mix the button is the send's on/off: lit green "ON" when the
-  // channel is in the mix (an unlit "OFF" read as if the send were off).
+  // In a monitor mix the button is the send's on/off: outlined green "ON" when
+  // the channel is in the mix (an unlit "OFF" read as if the send were off).
   const mute = mode.sendTo
     ? Toggle(scope, onPath, 'ON', { cls: 'send-on', title: 'Is this channel in the mix? Click to take it out / put it back' })
     : Toggle(scope, onPath, 'MUTE', { invert: true, cls: 'mute' });
@@ -823,17 +919,29 @@ function Strip(scope, s, mode = {}) {
     ? el('button', { class: 'toggle sel', text: 'SEL', onclick: () => toggleSelect(s.id) })
     : el('button', { class: `toggle spill${spill.mixer === s.n ? ' on' : ''}`, text: 'SPILL', title: 'Show only the channels in this DCA', onclick: () => (spill.mixer === s.n ? spillDca(null) : spillDca(s.n)) });
 
-  const root = el('div', { class: `strip strip-${s.kind}${mode.sendTo ? ' strip-send' : ''}${gangHas(s.id) ? ' ganged' : ''}`, 'data-strip': s.id }, [
+  const root = StripFrame(`strip-${s.kind}${mode.sendTo ? ' strip-send' : ''}${gangHas(s.id) ? ' ganged' : ''}`, {
+    gain: X32.haIndexPath(s) ? GainRow(scope, s) : null,
     head,
-    mode.sendTo ? el('div', { class: `strip-tag${mode.tag ? '' : ' none'}`, text: mode.tag || '—', title: mode.tag ? `In mix DCA ${mode.tag}` : '' }) : null,
-    thumb,
-    badges,
-    pan,
-    el('div', { class: 'strip-body' }, [meter, Fader(scope, faderPath)]),
-    dbOut,
     mute,
-    el('div', { class: 'btn-row' }, [solo, selBtn]),
-  ]);
+    tag: mode.sendTo || mode.tagSpace ? el('div', { class: `strip-tag${mode.tag ? '' : ' none'}`, text: mode.tag || '—', title: mode.tag ? `In mix DCA ${mode.tag}` : '' }) : null,
+    eq: s.caps.eqBands ? EqThumb(scope, s, () => toggleSelect(s.id, 'eq')) : null,
+    dyn: s.caps.dyn ? DynThumb(scope, s, () => toggleSelect(s.id, 'dyn')) : null,
+    note: isDca ? 'DCA' : '',
+    badges: s.caps.dca ? null : DynBadges(scope, s),
+    pan: panPath ? PanBar(scope, panPath) : null,
+    db: LevelText(scope, faderPath),
+    meter,
+    fader: Fader(scope, faderPath),
+    buttons: [solo, selBtn],
+    label: s.shortLabel,
+  });
+  root.dataset.strip = s.id;
+  scope.watch(s.color, (c) => {
+    const ci = c | 0;
+    root.style.setProperty('--strip-color', X32.colorOf(ci));
+    root.style.setProperty('--strip-ink', [0, 1, 4, 5].includes(ci % 8) ? '#fff' : '#10130f');
+    head.classList.toggle('inverted', ci >= 8);
+  });
   if (selectable) {
     const upd = (id) => {
       root.classList.toggle('selected', id === s.id);
@@ -921,7 +1029,7 @@ function renderMixer() {
   const layer = LAYERS.find((l) => l.id === currentLayer) || LAYERS[0];
   const strips = spill.mixer ? spillMembers(spill.mixer) : layer.strips();
   const pinned = [...(spill.mixer ? [X32.STRIP_BY_ID[`dca${spill.mixer}`]] : []), X32.STRIP_BY_ID.mono1, X32.STRIP_BY_ID.main1];
-  load([...strips, ...pinned].flatMap((s) => X32.stripViewPaths(s)));
+  load([...strips, ...pinned].flatMap(stripPaths));
   $('mixerStrips').replaceChildren(
     ...(strips.length ? strips.map((s) => Strip(mixerScope, s)) : [el('div', { class: 'empty-note', text: spill.mixer ? 'No channels are in this DCA. Add them on a channel’s Groups tab.' : 'Your custom layer is empty. Click “Edit…” to pick strips.' })]),
   );
@@ -1509,13 +1617,17 @@ setInterval(() => {
 }, 1000);
 
 // Combined offset (dB) of every mix DCA holding this channel.
-const dcaOffset = (g, id) => g.dcas.reduce((sum, d) => (d.members.includes(id) ? sum + X32.faderToDb(d.pos) : sum), 0);
+const dcaOffset = (bus, id) => busGroups(bus).dcas.reduce((sum, d) => (d.members.includes(id) ? sum + X32.faderToDb(d.pos) : sum), 0);
+// Everything the app adds on top of a member's own level: its mix DCAs and, on
+// the stream bus, voice leveling's correction. So a DCA move keeps the correction
+// and a correction is never mistaken for a new level.
+const appOffset = (bus, id) => dcaOffset(bus, id) + (Number(bus) === sermon.bus ? sermon.corr[id] || 0 : 0);
 const dcaMembers = (g) => new Set(g.dcas.flatMap((d) => d.members));
 
 function learnBase(bus, id) {
   const g = busGroups(bus);
   const p = X32.sendLevel(srcStrip(id), bus);
-  const offset = dcaOffset(g, id);
+  const offset = appOffset(bus, id);
   if (!known(p) || offset === -Infinity) return;
   g.base[id] = toStoredDb(X32.faderToDb(state.get(p)) - offset);
 }
@@ -1528,7 +1640,9 @@ function moveMixDca(bus, d, pos) {
   for (const id of d.members) {
     const p = X32.sendLevel(srcStrip(id), bus);
     if (!known(p) || !(id in g.base) || dragging.has(p)) continue;
-    const v = groupLevel(fromStoredDb(g.base[id]), dcaOffset(g, id));
+    const v = groupLevel(fromStoredDb(g.base[id]), appOffset(bus, id));
+    // Voice leveling carries on from the level the DCA now gives this person.
+    if (Number(bus) === sermon.bus && id in sermon.base) sermon.base[id] = toStoredDb(fromStoredDb(g.base[id]) + dcaOffset(bus, id));
     if (Math.abs(v - state.get(p)) > 1e-6) setParam(p, v);
   }
   saveMix();
@@ -1541,7 +1655,7 @@ function trackMixDcaMembers(scope, bus) {
     const p = X32.sendLevel(srcStrip(id), bus);
     scope.watch(p, (v) => {
       if (typeof v !== 'number') return;
-      const offset = dcaOffset(g, id);
+      const offset = appOffset(bus, id);
       if (id in g.base && Math.abs(groupLevel(fromStoredDb(g.base[id]), offset) - v) < SEND_TOL) return;
       if (dragging.has(p)) return; // re-learn after the drag, not during it
       if (offset === -Infinity) return; // a group fully down: keep the remembered balance
@@ -1572,11 +1686,6 @@ function MixDcaStrip(scope, bus, d) {
   apply(path, d.pos);
   localHandlers.set(path, (v) => moveMixDca(bus, d, v));
   scope.add(() => localHandlers.delete(path));
-  const g = busGroups(bus);
-  const dbOut = el('div', { class: 'strip-db' });
-  scope.watch(path, (v) => {
-    dbOut.textContent = typeof v === 'number' ? X32.fmtDb(X32.faderToDb(v)) : '—';
-  });
   const mute = el('button', { class: `toggle mute${d.muted ? ' on' : ''}`, text: 'MUTE' });
   mute.addEventListener('click', () => {
     if (connState !== 'connected') return toast('Not connected to the console');
@@ -1585,17 +1694,18 @@ function MixDcaStrip(scope, bus, d) {
     reconcileMutes(bus);
   });
   const names = d.members.map((id) => nameOf(srcStrip(id)));
-  return el('div', { class: 'strip strip-mixdca', title: names.join(', ') || 'No channels yet' }, [
-    el('div', { class: 'strip-head' }, [el('span', { class: 'strip-num', text: 'MIX DCA' }), el('span', { class: 'strip-name', text: d.name })]),
-    el('div', { class: 'strip-tag none', text: '—' }),
-    el('div', { class: 'strip-thumb empty members', text: `${d.members.length} ch` }),
-    el('div', { class: 'strip-badges' }),
-    el('div', { class: 'pan pan-none' }),
-    el('div', { class: 'strip-body' }, [MeterFrom(scope, () => mixDcaLevel(bus, d.members)), Fader(scope, path)]),
-    dbOut,
+  return StripFrame('strip-mixdca', {
+    title: names.join(', ') || 'No channels yet',
+    head: el('div', { class: 'strip-head' }, [showName(el('span', { class: 'strip-name' }), d.name)]),
     mute,
-    el('div', { class: 'btn-row' }, [el('button', { class: `toggle spill${spill.sends === d.id ? ' on' : ''}`, text: 'SPILL', title: 'Show only the channels in this mix DCA', onclick: () => spillMix(spill.sends === d.id ? null : d.id) })]),
-  ]);
+    tag: el('div', { class: 'strip-tag none', text: '—' }),
+    note: `${d.members.length} ch`,
+    db: LevelText(scope, path),
+    meter: MeterFrom(scope, () => mixDcaLevel(bus, d.members)),
+    fader: Fader(scope, path),
+    buttons: [el('button', { class: `toggle spill${spill.sends === d.id ? ' on' : ''}`, text: 'SPILL', title: 'Show only the channels in this mix DCA', onclick: () => spillMix(spill.sends === d.id ? null : d.id) })],
+    label: 'Mix DCA',
+  });
 }
 
 function MixMuteButtons(scope, bus) {
@@ -1806,7 +1916,7 @@ function renderSends() {
   const sources = SEND_SOURCES().filter((s) => !spilled || spilled.members.includes(s.id));
   const link = X32.busLinkPath(currentBus);
   const linked = state.get(link) === 1;
-  load([link, ...sources.flatMap((s) => [X32.sendLevel(s, currentBus), X32.sendOn(s, currentBus), ...(linked ? [X32.sendPan(s, currentBus)] : []), ...X32.stripViewPaths(s)]), ...X32.stripViewPaths(bus)]);
+  load([link, ...sources.flatMap((s) => [X32.sendLevel(s, currentBus), X32.sendOn(s, currentBus), ...(linked ? [X32.sendPan(s, currentBus)] : []), ...stripPaths(s)]), ...stripPaths(bus)]);
   // Redraw if the console says the bus is (un)linked, so pan appears or goes.
   const scope = sendScope;
   scope.watch(link, (v) => {
@@ -1821,7 +1931,7 @@ function renderSends() {
   const empty = () => [el('div', { class: 'empty-note', text: 'No mix DCAs on this bus yet. Click “Mix groups…” to add them.' })];
   $('sendStrips').replaceChildren(...(only ? (g.dcas.length ? dcas() : empty()) : channels()));
   trackMixDcaMembers(sendScope, currentBus);
-  $('sendPinned').replaceChildren(...(only ? [] : dcas()), Strip(sendScope, bus));
+  $('sendPinned').replaceChildren(...(only ? [] : dcas()), Strip(sendScope, bus, { tagSpace: true }));
   setFit('sends', fitSends() && !only && !spilled);
 }
 
@@ -2364,10 +2474,28 @@ const sameConsole = () => !sermon.host || sermon.host === connHost;
 const sermonExpected = (id) => X32.dbToFader(Math.min(10, fromStoredDb(sermon.base[id]) + (sermon.corr[id] || 0)));
 const towards = (cur, goal, step) => cur + Math.max(-step, Math.min(step, goal - cur));
 
-// Speech channels also in a mix DCA on the stream bus are left alone, so the two
-// features never fight over the same send.
-function sermonConflict(id) {
-  return sermon.bus ? busGroups(sermon.bus).dcas.find((d) => d.members.includes(id)) : null;
+// Stop correcting this person. What the send is now becomes their own level, for
+// the mix DCAs too.
+function sermonForget(id) {
+  delete sermon.base[id];
+  delete sermon.corr[id];
+  delete sermon.learned[id];
+  if (dcaMembers(busGroups(sermon.bus)).has(id)) learnBase(sermon.bus, id);
+}
+
+// A level that is not what the app last wrote is either a hand move or a reply
+// that arrived late. Ask the console once more: true only if it still disagrees.
+const moveChecks = new Map(); // path -> 'asking' | 'asked'
+function reallyMoved(p) {
+  if (moveChecks.get(p) === 'asked') return moveChecks.delete(p);
+  if (!moveChecks.has(p)) {
+    moveChecks.set(p, 'asking');
+    readConsole([p]).then(
+      (got) => moveChecks.has(p) && (got.has(p) ? moveChecks.set(p, 'asked') : moveChecks.delete(p)),
+      () => moveChecks.delete(p),
+    );
+  }
+  return false;
 }
 
 function roleLabels() {
@@ -2399,11 +2527,10 @@ function sermonReleaseStep(ids = Object.keys(sermon.base)) {
     if (!known(p)) continue;
     const corr = sermon.corr[id] || 0;
     const moved = Math.abs(sermonExpected(id) - state.get(p)) > SEND_TOL;
+    if (!moved) moveChecks.delete(p);
+    else if (!dragging.has(p) && !reallyMoved(p)) continue;
     if (moved || !corr || dragging.has(p)) {
-      // Done, or someone moved it by hand: their level wins.
-      delete sermon.base[id];
-      delete sermon.corr[id];
-      delete sermon.learned[id];
+      sermonForget(id); // done, or someone moved it by hand: their level wins
       continue;
     }
     sermon.corr[id] = towards(corr, 0, step);
@@ -2418,9 +2545,7 @@ function sermonRestore(ids) {
   let pending = false;
   for (const id of ids) {
     if (!(id in sermon.base) || !sermon.corr[id]) {
-      delete sermon.base[id];
-      delete sermon.corr[id];
-      delete sermon.learned[id];
+      sermonForget(id);
       continue;
     }
     const p = sermonSend(id);
@@ -2430,9 +2555,7 @@ function sermonRestore(ids) {
     }
     const v = X32.dbToFader(Math.min(10, fromStoredDb(sermon.base[id])));
     if (Math.abs(v - state.get(p)) > 1e-6) setParam(p, v);
-    delete sermon.base[id];
-    delete sermon.corr[id];
-    delete sermon.learned[id];
+    sermonForget(id);
   }
   sermon.pendingRestore = pending;
   saveSermon();
@@ -2481,12 +2604,6 @@ function sermonTick() {
     const p = sermonSend(id);
     const st = { level, status: 'holding' };
     sermonLive.set(id, st);
-    const dca = sermonConflict(id);
-    if (dca) {
-      st.status = 'conflict';
-      st.note = dca.name;
-      continue;
-    }
     if (!known(p)) {
       st.status = 'waiting';
       continue;
@@ -2497,7 +2614,11 @@ function sermonTick() {
     }
     // Learn the operator's level on first sight, or when the send moved by more
     // than one console step without us. A manual move becomes the new baseline.
-    if (!(id in sermon.base) || Math.abs(sermonExpected(id) - state.get(p)) > SEND_TOL) {
+    const moved = id in sermon.base && Math.abs(sermonExpected(id) - state.get(p)) > SEND_TOL;
+    if (!moved) moveChecks.delete(p);
+    else if (!reallyMoved(p)) continue;
+    if (moved || !(id in sermon.base)) {
+      sermonForget(id);
       sermon.base[id] = toStoredDb(X32.faderToDb(state.get(p)));
       sermon.corr[id] = 0;
       sermon.learned[id] = 0;
@@ -2792,7 +2913,9 @@ function guardReleaseStep() {
   };
   if (!s || guard.base === null || !guard.offset) return done();
   if (!known(s.fader) || guard.host !== connHost) return;
-  if (dragging.has(s.fader) || Math.abs(guardExpected() - state.get(s.fader)) > SEND_TOL) return done(); // moved by hand: that wins
+  if (dragging.has(s.fader)) return done(); // moved by hand: that wins
+  if (Math.abs(guardExpected() - state.get(s.fader)) > SEND_TOL) return reallyMoved(s.fader) ? done() : undefined;
+  moveChecks.delete(s.fader);
   guard.offset = towards(guard.offset, 0, RELEASE_DB_S * (SAMPLE_MS / 1000));
   setParam(s.fader, guardExpected());
   if (!guard.offset) return done();
@@ -2839,7 +2962,10 @@ function streamTick() {
   }
   if (guard.host !== connHost || !known(s.fader) || dragging.has(s.fader)) return;
   const actual = state.get(s.fader);
-  if (guard.base === null || Math.abs(guardExpected() - actual) > SEND_TOL) {
+  const moved = guard.base !== null && Math.abs(guardExpected() - actual) > SEND_TOL;
+  if (!moved) moveChecks.delete(s.fader);
+  else if (!reallyMoved(s.fader)) return;
+  if (moved || guard.base === null) {
     guard.base = toStoredDb(X32.faderToDb(actual)); // the operator's own level
     guard.offset = 0;
     saveGuard();

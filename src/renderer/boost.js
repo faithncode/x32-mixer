@@ -1,4 +1,4 @@
-/* global X32, LevelMath, state, el, sermon, sermonConflict, sermonExpected, sermonSend, sermonOnPath, saveSermon, toStoredDb, fromStoredDb, srcStrip, nameOf, groupMuted, roleLabels, stream, streamStrip, powerMean, guard, outroActive, connState, connHost, known, load, dragging, setParam, readConsole, tracks, median, towards, confirmDialog, toast, currentView, SAMPLE_MS, SEND_TOL */
+/* global X32, LevelMath, state, el, sermon, sermonExpected, sermonSend, sermonOnPath, saveSermon, toStoredDb, fromStoredDb, srcStrip, nameOf, groupMuted, roleLabels, stream, streamStrip, powerMean, guard, outroActive, connState, connHost, known, load, dragging, setParam, readConsole, tracks, median, towards, confirmDialog, toast, currentView, SAMPLE_MS, SEND_TOL */
 'use strict';
 // ---------------------------------------------------------------------------
 // Speech loudness: the gain knob stays where the room needs it, so quiet speech
@@ -21,7 +21,7 @@ function boostMics() {
   return sermon.channels.filter((id) => {
     const s = srcStrip(id);
     const p = sermonSend(id);
-    return known(p) && state.get(p) > 0 && state.get(s.on) === 1 && !groupMuted(s) && state.get(sermonOnPath(id)) === 1 && !sermonConflict(id) && !sermon.paused.includes(id);
+    return known(p) && state.get(p) > 0 && state.get(s.on) === 1 && !groupMuted(s) && state.get(sermonOnPath(id)) === 1 && !sermon.paused.includes(id);
   });
 }
 

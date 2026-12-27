@@ -5,8 +5,9 @@ const electron = require('electron'); // from Node this is the path to the binar
 
 const modes = process.argv.slice(2);
 let failed = 0;
-for (const mode of modes.length ? modes : ['clean', 'lossy', 'byhand', 'slow', 'lossyback', 'handmove', 'features']) {
-  const r = spawnSync(electron, [path.join(__dirname, mode === 'features' ? 'features.js' : 'end-of-service.js')], {
+const OWN_FILE = { features: 'features.js', leveling: 'leveling.js' };
+for (const mode of modes.length ? modes : ['clean', 'lossy', 'byhand', 'slow', 'lossyback', 'handmove', 'features', 'leveling']) {
+  const r = spawnSync(electron, [path.join(__dirname, OWN_FILE[mode] || 'end-of-service.js')], {
     env: { ...process.env, MODE: mode },
     encoding: 'utf8',
     timeout: 90000,

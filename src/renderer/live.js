@@ -5,7 +5,9 @@
 // stream sound now, what is the app doing about it, and who is being adjusted.
 // Everything here only shows or switches things on; the work is in app.js.
 // ---------------------------------------------------------------------------
-const LIVE_QUIET_DB = -30; // below this most viewers turn the volume up
+// Too quiet is judged against the level the operator aims for, so this screen
+// never says "good" while the loudness card below asks for a lot more.
+const quietDb = () => Math.max(-30, Math.min(-16, boostGoal() - 8));
 const LIVE_LOUD_DB = -3; // peaks above this are close to clipping
 const LIVE_HISTORY = 600; // seconds shown in the graph
 const JUMP_DB = 6; // a change this big between speech and songs is noticeable
@@ -24,6 +26,10 @@ setInterval(() => {
   livePair = [];
 }, 500);
 
+// The last 10 s without the pauses, so a breath between sentences isn't "too quiet".
+const liveRecent = () => (tracks.get(streamStrip()?.id)?.hist || []).slice(-20);
+const liveAverage = () => powerMean(liveRecent().filter((d) => d > -60));
+
 // The one-word answer. It changes only after two seconds, so it doesn't flicker.
 const verdict = { key: '', pending: '', since: 0 };
 function liveVerdict() {
@@ -32,7 +38,7 @@ function liveVerdict() {
   else if (outroActive()) key = 'playback';
   else if (stream.peak >= GUARD_CEILING_DB || (stream.clips.length && Date.now() - stream.clips.at(-1) < 5000)) key = 'loud';
   else if (!(stream.loud > -60)) key = 'silent';
-  else if (stream.loud < LIVE_QUIET_DB) key = 'quiet';
+  else if (liveAverage() < quietDb()) key = 'quiet';
   else key = 'good';
   const now = Date.now();
   if (key !== verdict.pending) Object.assign(verdict, { pending: key, since: now });
@@ -106,13 +112,15 @@ function LiveNowCard(s) {
   e.jump = el('div', { class: 'live-jump' });
   e.canvas = el('canvas', { class: 'live-graph' });
   const zone = (cls, from, to, text) => el('div', { class: `live-zone ${cls}`, style: `left:${livePos(from) * 100}%;width:${(livePos(to) - livePos(from)) * 100}%` }, [el('span', { text })]);
+  e.zoneQuiet = zone('quiet', -60, quietDb(), 'Too quiet');
+  e.zoneGood = zone('good', quietDb(), LIVE_LOUD_DB, 'Good');
   return e.card = el('div', { class: 'stream-card live-now' }, [
     el('div', { class: 'stream-head' }, [
       el('div', { class: 'live-verdict' }, [e.word, e.why]),
       el('div', { class: 'live-bus' }, [el('span', { class: 'hint', text: 'Live stream' }), el('strong', { text: nameOf(s) })]),
       el('button', { class: 'ghost', text: 'Setup…', onclick: () => openSermonSetup(false) }),
     ]),
-    el('div', { class: 'live-meter' }, [zone('quiet', -60, LIVE_QUIET_DB, 'Too quiet'), zone('good', LIVE_QUIET_DB, LIVE_LOUD_DB, 'Good'), zone('loud', LIVE_LOUD_DB, 0, ''), e.fill, e.peak]),
+    el('div', { class: 'live-meter' }, [e.zoneQuiet, e.zoneGood, zone('loud', LIVE_LOUD_DB, 0, ''), e.fill, e.peak]),
     e.nums,
     e.canvas,
     el('div', { class: 'live-legend' }, [
@@ -269,8 +277,10 @@ function voicesDoing() {
   if (!sameConsole()) return 'This is a different console, so nothing is changed.';
   if (sermonStatus.song) return 'Song: voices are at your own levels.';
   const busy = sermon.channels.filter((id) => Math.abs(sermon.corr[id] || 0) >= 0.5);
-  if (!busy.length) return 'On. Everyone is even, nothing to change.';
   const labels = roleLabels();
+  const stuck = sermon.channels.filter(voiceAtTop);
+  if (stuck.length) return `${stuck.map((id) => labels[id]).join(', ')} can’t go any higher. Use “Raise it” below.`;
+  if (!busy.length) return sermonStatus.speakers ? 'On. Everyone is even, nothing to change.' : 'On. Waiting for someone to speak.';
   return busy.map((id) => `${labels[id]} ${sermon.corr[id] > 0 ? 'up' : 'down'} ${Math.abs(sermon.corr[id]).toFixed(0)} dB`).join(', ');
 }
 
@@ -282,11 +292,18 @@ function guardDoing() {
   return `Stream turned down ${(-guard.offset).toFixed(1)} dB.${guard.offset <= -GUARD_MAX_DB ? ' That is the most it will do: lower the mix or switch on “Catch sudden shouts”.' : ''}`;
 }
 
+// Speaking, still too quiet, and already up as far as it may go.
+function voiceAtTop(id) {
+  const live = sermonLive.get(id);
+  if (!live || live.status !== 'leveling' || live.level === null) return false;
+  const corr = sermon.corr[id] || 0;
+  return live.level + corr - sermon.target < -2 && corr >= Math.min(sermon.maxBoost, live.room ?? Infinity) - 0.2;
+}
+
 function voiceSays(id) {
   const live = sermonLive.get(id) || { level: null, status: 'holding' };
   const corr = sermon.corr[id] || 0;
   if (!sermon.on || sermonResumeAsk) return 'Not adjusted';
-  if (live.status === 'conflict') return `Left alone: it is in the mix DCA “${live.note}”`;
   if (live.status === 'paused') return 'Left alone, as you asked';
   if (live.status === 'manual') return 'You are moving it';
   if (live.status === 'off') return 'Muted, or not sent to the stream';
@@ -295,7 +312,7 @@ function voiceSays(id) {
   if (live.status === 'song') return 'Song: at your own level';
   if (live.level === null || live.status !== 'leveling') return Math.abs(corr) >= 0.5 ? 'Not speaking. Ready for next time.' : 'Not speaking';
   const off = live.level + corr - sermon.target;
-  if (off < -2) return corr >= Math.min(sermon.maxBoost, live.room ?? Infinity) - 0.2 ? 'Speaking quietly: already up as far as allowed' : 'Speaking quietly: turning up';
+  if (off < -2) return voiceAtTop(id) ? 'Speaking quietly: already up as far as allowed' : 'Speaking quietly: turning up';
   if (off > 2) return corr <= 0.2 - sermon.maxCut ? 'Speaking loudly: already down as far as allowed' : 'Speaking loudly: turning down';
   return 'Speaking: just right';
 }
@@ -313,10 +330,14 @@ function refreshSermonView() {
   e.word.textContent = VERDICTS[key][0];
   e.why.textContent = key === 'loud' && guard.on ? 'The stream is hitting the top. The app is turning it down.' : VERDICTS[key][1];
   e.fill.style.width = `${(live ? livePos(stream.loud) : 0) * 100}%`;
-  e.peak.style.left = `${livePos(stream.peak) * 100}%`;
-  e.peak.style.opacity = live && stream.peak > -60 ? 1 : 0;
+  const quiet = livePos(quietDb()) * 100;
+  e.zoneQuiet.style.width = e.zoneGood.style.left = `${quiet}%`;
+  e.zoneGood.style.width = `${livePos(LIVE_LOUD_DB) * 100 - quiet}%`;
+  const highest = Math.max(-Infinity, ...liveRecent());
+  e.peak.style.left = `${livePos(highest) * 100}%`;
+  e.peak.style.opacity = live && highest > -60 ? 1 : 0;
   const clips = stream.clips.length;
-  e.nums.textContent = live ? `Level ${fmtDbfs(stream.loud)} · highest just now ${fmtDbfs(stream.peak)} · ${clips ? `clipped ${clips} time${clips === 1 ? '' : 's'}` : 'no clipping'} in the last 10 minutes` : '';
+  e.nums.textContent = live ? `Level ${fmtDbfs(stream.loud)} · highest in the last 10 s ${fmtDbfs(highest)} · ${clips ? `clipped ${clips} time${clips === 1 ? '' : 's'}` : 'no clipping'} in the last 10 minutes` : '';
   drawLiveGraph(e.canvas);
 
   // Speech against songs: the jump viewers complain about.
@@ -365,7 +386,7 @@ function drawLiveGraph(canvas) {
   ctx.clearRect(0, 0, w, h);
   const y = (db) => h - livePos(db) * h;
   ctx.fillStyle = 'rgba(70,167,88,0.13)';
-  ctx.fillRect(0, y(LIVE_LOUD_DB), w, y(LIVE_QUIET_DB) - y(LIVE_LOUD_DB));
+  ctx.fillRect(0, y(LIVE_LOUD_DB), w, y(quietDb()) - y(LIVE_LOUD_DB));
   const dx = w / LIVE_HISTORY;
   const x0 = w - liveHistory.length * dx;
   const colors = { speech: '#4fd1c5', song: '#a78bfa' };
