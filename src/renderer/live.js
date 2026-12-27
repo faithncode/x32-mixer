@@ -186,6 +186,23 @@ function LiveVoices() {
       el('div', { class: 'segmented' }, modes.map(([m, label, title]) => el('button', { class: sermon.mode === m ? 'active' : '', text: label, title, onclick: () => setSermonMode(m) }))),
     ]),
     el('div', { class: 'live-voices' }, rows),
+    ReaderLevel(),
+  ]);
+}
+
+function ReaderLevel() {
+  if (!sermon.channels.some(isReader)) return el('div', { class: 'hint', text: 'To keep a Bible reader below the others, choose “Bible reader” for that mic in Setup.' });
+  const say = () => (sermon.readerBelow ? `${sermon.readerBelow} dB lower` : 'Same as others');
+  const input = el('input', { type: 'range', min: 0, max: 12, step: 1, value: sermon.readerBelow, 'aria-label': 'Bible reader level' });
+  const out = el('output', { text: say() });
+  input.addEventListener('input', () => {
+    sermon.readerBelow = Number(input.value);
+    out.textContent = say();
+    saveSermon();
+  });
+  return el('div', { class: 'reader-level' }, [
+    el('label', { class: 'slider' }, [el('span', { class: 'slider-label', text: 'Bible reader' }), input, out]),
+    el('div', { class: 'hint', text: 'How far below the pastor and translator “Keep voices even” aims. It moves there slowly while the reader speaks.' }),
   ]);
 }
 
@@ -210,7 +227,7 @@ function LiveFineTune() {
     class: 'ghost',
     text: 'Use the level of whoever is speaking now',
     onclick: () => {
-      const levels = [...sermonLive.values()].map((l) => l.level).filter((l) => typeof l === 'number');
+      const levels = [...sermonLive].filter(([, l]) => typeof l.level === 'number').map(([id, l]) => l.level + voiceBelow(id));
       if (!levels.length) return toast('Nobody is speaking right now');
       sermon.target = Math.round(levels.reduce((a, b) => a + b, 0) / levels.length);
       saveSermon();
@@ -297,7 +314,7 @@ function voiceAtTop(id) {
   const live = sermonLive.get(id);
   if (!live || live.status !== 'leveling' || live.level === null) return false;
   const corr = sermon.corr[id] || 0;
-  return live.level + corr - sermon.target < -2 && corr >= Math.min(sermon.maxBoost, live.room ?? Infinity) - 0.2;
+  return live.level + corr - live.aim < -2 && corr >= Math.min(sermon.maxBoost, live.room ?? Infinity) - 0.2;
 }
 
 function voiceSays(id) {
@@ -311,9 +328,9 @@ function voiceSays(id) {
   if (live.status === 'waiting') return 'Reading from the console…';
   if (live.status === 'song') return 'Song: at your own level';
   if (live.level === null || live.status !== 'leveling') return Math.abs(corr) >= 0.5 ? 'Not speaking. Ready for next time.' : 'Not speaking';
-  const off = live.level + corr - sermon.target;
+  const off = live.level + corr - live.aim;
   if (off < -2) return voiceAtTop(id) ? 'Speaking quietly: already up as far as allowed' : 'Speaking quietly: turning up';
-  if (off > 2) return corr <= 0.2 - sermon.maxCut ? 'Speaking loudly: already down as far as allowed' : 'Speaking loudly: turning down';
+  if (off > 2) return corr <= 0.2 - voiceMaxCut(id) ? 'Speaking loudly: already down as far as allowed' : 'Speaking loudly: turning down';
   return 'Speaking: just right';
 }
 
@@ -368,7 +385,7 @@ function refreshSermonView() {
   for (const [id, r] of voiceEls) {
     const t = tracks.get(id);
     r.bar.style.width = `${livePos(live && t.hist.length ? t.hist.at(-1) : -Infinity) * 100}%`;
-    r.target.style.left = `${livePos(sermon.target) * 100}%`;
+    r.target.style.left = `${livePos(voiceTarget(id)) * 100}%`;
     r.say.textContent = voiceSays(id);
     const corr = sermon.corr[id] || 0;
     r.adj.textContent = Math.abs(corr) < 0.1 ? '0 dB' : `${corr > 0 ? '▲ +' : '▼ '}${corr.toFixed(1)} dB`;

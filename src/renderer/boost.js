@@ -87,7 +87,10 @@ function boostTick() {
     boostHist = []; // measured at another level: start again
     boostFader = f;
   }
-  if (stream.kind === 'speech' && stream.loud > -60) {
+  // A reader kept low on purpose is no reason to raise the whole stream.
+  const heard = [...sermonLive].filter(([, l]) => l.status === 'leveling').map(([id]) => id);
+  const lowOnPurpose = sermon.on && heard.length > 0 && heard.every((id) => voiceBelow(id) > 0);
+  if (stream.kind === 'speech' && stream.loud > -60 && !lowOnPurpose) {
     boostHist.push({ loud: stream.loud, peak: stream.peak });
     if (boostHist.length > BOOST_SAMPLES) boostHist.shift();
   }

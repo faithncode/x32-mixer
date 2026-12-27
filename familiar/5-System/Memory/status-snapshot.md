@@ -11,6 +11,8 @@ _As of: 2026-12-24_   |   **Lifecycle:** active   |   **Status: Unknown** — no
   - v0.2.8: Bus levels page (each wedge or bus against its own worship and sermon target; no notifications; faders move only on a click). One features run failed its Bus levels checks once and passed the next six; cause not found, the check now logs the connection state
   - v0.2.9: Keep voices even works on mics that are in mix DCAs (it used to skip them, so with every mic in a DCA it did nothing); clearer messages; “Too quiet” follows the speaking goal
   - v0.2.9: new fader strips (gain readout, solid color names, ON/MUTE on top, compressor picture, long faders with scale and wide meters). Gain is read-only on the strip on purpose: it changes the room
+  - Unreleased: opening Monitor mixes no longer freezes (v0.2.9 regression). Causes: a canvas per strip picture, `apply()` redrawing unchanged values, peak marks moved with `bottom`. Strip pictures are SVG now; do not put canvases on strips
+  - Unreleased: Bible reader level, 0-12 dB below the other voices (default 3), in Live stream → Voices
 - **Next milestone(s):** none dated
 - **Open items / actions:** see `4-Trackers/tasks.md`
 - **Risks / issues:** tested only against the emulator by the agent; real-console behaviour is unconfirmed — ask the user what they see.

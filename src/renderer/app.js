@@ -52,6 +52,9 @@ const watchers = new Map();
 const dragging = new Set(); // paths the user is actively dragging: ignore echoes
 
 function apply(path, value) {
+  // Opening a page asks the console for everything on it again. Most answers are
+  // what is already shown, and redrawing hundreds of those made the page stutter.
+  if (state.has(path) && state.get(path) === value) return;
   state.set(path, value);
   const set = watchers.get(path);
   if (set) for (const fn of set) fn(value);
@@ -302,7 +305,7 @@ function frameLoop(now) {
       r.clip.classList.add('on');
     }
     r.bar.style.clipPath = `inset(${(1 - r.level) * 100}% 0 0 0)`;
-    r.peak.style.bottom = `${r.peakLevel * 100}%`;
+    r.peak.style.transform = `translateY(${-r.peakLevel * 100}%)`; // moving it with `bottom` would lay the page out again
     r.peak.style.opacity = r.peakLevel > 0.02 ? 1 : 0;
   }
   for (const fn of frameTasks) fn(now);
@@ -683,6 +686,32 @@ function prepCanvas(canvas) {
   return { ctx, w: r.width, h: r.height };
 }
 
+// The small pictures on the strips are vector shapes in a 100 x 100 box that
+// stretches to fit. Not canvases: a page has about 70, the browser gives every
+// canvas a layer of its own, and sorting those again each time a meter moves made
+// the page slow. Nothing here needs measuring either.
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function ThumbSvg(cls) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('viewBox', '0 0 100 100');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  const path = (name) => {
+    const el = document.createElementNS(SVG_NS, 'path');
+    el.setAttribute('class', name);
+    svg.append(el);
+    return el;
+  };
+  return { svg, area: path('thumb-area'), line: path('thumb-line') };
+}
+// `points` are y values, evenly spaced from left to right; `floor` closes the area.
+function setThumb(t, points, floor, on) {
+  const d = `M${points.map((y, i) => `${((i / (points.length - 1)) * 100).toFixed(1)} ${y.toFixed(1)}`).join('L')}`;
+  t.line.setAttribute('d', d);
+  t.area.setAttribute('d', `${d}L100 ${floor}L0 ${floor}Z`);
+  t.svg.classList.toggle('on', on);
+}
+
 function drawCurve(ctx, w, h, s, range, { stroke, fill, lineWidth }) {
   const { eqOn, active } = eqActiveFilters(s);
   const N = Math.max(48, Math.round(w / 2));
@@ -705,34 +734,26 @@ function drawCurve(ctx, w, h, s, range, { stroke, fill, lineWidth }) {
   ctx.fill();
 }
 
+const EQ_THUMB_FREQS = Array.from({ length: 48 }, (_, i) => fOfX(i / 47, 1));
 function EqThumb(scope, s, onClick) {
-  const canvas = el('canvas', { class: 'strip-thumb', title: 'EQ · click to edit' });
+  const t = ThumbSvg('strip-thumb eq-thumb');
+  const box = el('div', { title: 'EQ · click to edit' }, [t.svg]);
   let dirty = true;
   scope.watchAll(eqPaths(s), () => {
     dirty = true;
   });
   onFrame(scope, () => {
     if (!dirty) return;
-    const g = prepCanvas(canvas);
-    if (!g) return;
     dirty = false;
-    g.ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    g.ctx.beginPath();
-    g.ctx.moveTo(0, g.h / 2);
-    g.ctx.lineTo(g.w, g.h / 2);
-    g.ctx.stroke();
-    drawCurve(g.ctx, g.w, g.h, s, 15, { stroke: '#4fd1c5', fill: 'rgba(79,209,197,0.18)', lineWidth: 1.25 });
+    const { eqOn, active } = eqActiveFilters(s);
+    const y = (db) => 50 - (Math.max(-15, Math.min(15, db)) / 15) * 48;
+    setThumb(t, EQMath.response(active, EQ_THUMB_FREQS).map(y), 50, eqOn);
   });
-  const ro = new ResizeObserver(() => {
-    dirty = true; // e.g. after changing the screen size
-  });
-  ro.observe(canvas);
-  scope.add(() => ro.disconnect());
-  canvas.addEventListener('click', (e) => {
+  box.addEventListener('click', (e) => {
     e.stopPropagation();
     onClick();
   });
-  return canvas;
+  return box;
 }
 
 // ---------------------------------------------------------------------------
@@ -813,9 +834,9 @@ function GainRow(scope, s) {
 // for how far it is turning down right now.
 function DynThumb(scope, s, onClick) {
   const p = `${s.prefix}/dyn`;
-  const canvas = el('canvas');
+  const t = ThumbSvg('dyn-shape');
   const gr = el('div', { class: 'dyn-thumb-gr' });
-  const box = el('div', { class: 'dyn-thumb', title: 'Compressor · click to edit' }, [canvas, gr]);
+  const box = el('div', { class: 'dyn-thumb', title: 'Compressor · click to edit' }, [t.svg, gr]);
   let dirty = true;
   scope.watchAll([`${p}/on`, ...DYN_THUMB_KEYS.map((k) => `${p}/${k}`)], () => {
     dirty = true;
@@ -831,35 +852,12 @@ function DynThumb(scope, s, onClick) {
       gr.style.transform = `scaleY(${down})`;
     }
     if (!dirty) return;
-    const c = prepCanvas(canvas);
-    if (!c) return;
     dirty = false;
-    const { ctx, w, h } = c;
     const unit = (k, role, d) => (known(`${p}/${k}`) ? X32.PARAMS[role].map.toUnit(state.get(`${p}/${k}`)) : d);
     const o = { thr: unit('thr', 'dynThr', 0), ratio: X32.RATIO_VALUES[state.get(`${p}/ratio`) ?? 0], knee: unit('knee', 'knee', 0), mgain: unit('mgain', 'mgain', 0), expand: state.get(`${p}/mode`) === 1 };
-    const y = (db) => h - 1 - (Math.max(-60, Math.min(0, db)) / 60 + 1) * (h - 2);
-    ctx.beginPath();
-    for (let x = 0; x <= w; x++) {
-      const at = y(LevelMath.compOut(-60 + (x / w) * 60, o));
-      if (x) ctx.lineTo(x, at);
-      else ctx.moveTo(x, at);
-    }
-    ctx.strokeStyle = on ? '#d9c84a' : '#6d6a4a';
-    ctx.lineWidth = 1.25;
-    ctx.stroke();
-    if (on) {
-      ctx.lineTo(w, h);
-      ctx.lineTo(0, h);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(190,170,50,0.42)';
-      ctx.fill();
-    }
+    const y = (db) => 98 - (Math.max(-60, Math.min(0, db)) / 60 + 1) * 95;
+    setThumb(t, Array.from({ length: 41 }, (_, i) => y(LevelMath.compOut(-60 + i * 1.5, o))), 100, on);
   });
-  const ro = new ResizeObserver(() => {
-    dirty = true;
-  });
-  ro.observe(canvas);
-  scope.add(() => ro.disconnect());
   box.addEventListener('click', onClick);
   return box;
 }
@@ -2431,10 +2429,16 @@ const SEND_TOL = 0.007; // one X32 send step (161 steps) plus margin, in fader u
 const SERMON_ROLES = ['Pastor', 'Translator', 'Bible reader', 'Worship leader', 'Host / announcements', 'Prayer', 'Other'];
 const SERMON_DEFAULTS = {
   on: false, host: null, bus: null, channels: [], roles: {}, music: [], bandDb: -25, mode: 'auto',
-  target: -20, maxBoost: 8, maxCut: 6, speed: 'normal', paused: [],
+  target: -20, readerBelow: 3, maxBoost: 8, maxCut: 6, speed: 'normal', paused: [],
   base: {}, corr: {}, learned: {}, pendingRestore: false, limiter: null,
 };
 let sermon = { ...SERMON_DEFAULTS, ...loadJson('sermon', {}) };
+// Bible readers are kept a chosen amount below everybody else. That amount comes on
+// top of "Turn down at most", or a loud reader could not get down that far.
+const isReader = (id) => /reader/i.test(sermon.roles[id] || '');
+const voiceBelow = (id) => (isReader(id) ? sermon.readerBelow : 0);
+const voiceTarget = (id) => sermon.target - voiceBelow(id);
+const voiceMaxCut = (id) => sermon.maxCut + voiceBelow(id);
 for (const k of ['base', 'corr', 'learned']) sermon[k] ||= {};
 // After a restart, never resume silently: ask first (see the Sermon screen).
 let sermonResumeAsk = sermon.on;
@@ -2602,7 +2606,7 @@ function sermonTick() {
   let changed = false;
   for (const { id, s, level, speaking, live } of info) {
     const p = sermonSend(id);
-    const st = { level, status: 'holding' };
+    const st = { level, status: 'holding', aim: voiceTarget(id) - overlapDb };
     sermonLive.set(id, st);
     if (!known(p)) {
       st.status = 'waiting';
@@ -2642,11 +2646,11 @@ function sermonTick() {
     st.room = room;
     let learned = sermon.learned[id] || 0;
     if (!song && speaking) {
-      const desired = Math.max(-sermon.maxCut, Math.min(boostCap, sermon.target - overlapDb - level));
+      const desired = Math.max(-voiceMaxCut(id), Math.min(boostCap, voiceTarget(id) - overlapDb - level));
       learned = towards(learned, desired, rate);
       st.status = 'leveling';
     }
-    learned = Math.max(-sermon.maxCut, Math.min(boostCap, learned));
+    learned = Math.max(-voiceMaxCut(id), Math.min(boostCap, learned));
     if (learned !== sermon.learned[id]) {
       sermon.learned[id] = learned;
       changed = true;

@@ -101,6 +101,22 @@ app.on('browser-window-created', (_e, w) => {
       check(state.get('/ch/03/mix/fader') === before.get('/ch/03/mix/fader'), 'and not the room fader');
       const tops = await js(`return ['.fader','.toggle','.strip-head'].map(q=>new Set([...document.querySelectorAll('#view-sends .strip')].map(s=>Math.round(s.querySelector(q).getBoundingClientRect().top))).size)`);
       check(tops.every((n) => n === 1), `all strips line up (${tops})`);
+      // A page of canvases makes Monitor mixes slow: the browser layers each one.
+      check(await js(`return document.querySelectorAll('.strip canvas').length`) === 0, 'the strips use no canvases');
+      check(await js(`return [...document.querySelectorAll('#sendStrips .thumb-line')].every((l) => l.getAttribute('d'))`), 'every EQ and compressor picture is drawn');
+
+      const redrawn = await js(`showView('mixer'); showView('sends'); await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))); let n=0; const mo=new MutationObserver((l)=>{n+=l.length}); mo.observe(document.getElementById('view-sends'),{childList:true,characterData:true,subtree:true}); await new Promise(r=>setTimeout(r,2500)); mo.disconnect(); return n`);
+      check(redrawn < 10, `opening Monitor mixes again does not rewrite what is already shown (${redrawn} changes)`);
+
+      // A Bible reader is aimed below the others by the chosen amount.
+      state.set('/ch/18/mix/on', 1);
+      await js(`await load(['/ch/18/mix/on']); showView('sermon')`);
+      const aim = (below) => js(`sermon.roles.ch18='Bible reader'; sermon.readerBelow=${below}; Object.assign(sermon,{target:-14,maxBoost:12,maxCut:12,speed:'fast'}); if(!sermon.on) await setSermonOn(true); await new Promise(r=>setTimeout(r,9000)); const at=(id)=>sermonLive.get(id).level+sermon.corr[id]; return [at('ch17'),at('ch18')]`);
+      const [p0, r0] = await aim(0);
+      check(Math.abs(p0 - r0) < 2, `0 dB: the reader is level with the pastor (${p0.toFixed(1)}, ${r0.toFixed(1)})`);
+      const [p5, r5] = await aim(6);
+      check(Math.abs(p5 - r5 - 6) < 2, `6 dB: the reader sits 6 dB below (${p5.toFixed(1)}, ${r5.toFixed(1)})`);
+      check(await js(`return document.querySelector('.reader-level output') !== null || (renderSermonView(), document.querySelector('.reader-level output').textContent === '6 dB lower')`), 'the slider shows for a reader');
     } catch (e) { problems.push(e.message); console.log(e.stack); }
     console.log(problems.length ? `FAIL leveling: ${problems.join('; ')}` : 'PASS leveling');
     app.exit(problems.length ? 1 : 0);
